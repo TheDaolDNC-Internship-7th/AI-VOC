@@ -8,6 +8,7 @@
 - [x] 런타임 버전 고정: `backend/.python-version`(3.12), `.nvmrc`(24), `package.json` `engines`
 - [x] README 개발 환경 섹션, OS별 환경변수 예시
 - [x] PRD(비기능 요구사항) / ARCHITECTURE / DEV_PLAN / DEVLOG 갱신
+- [x] 원격 저장소 연결: `origin` = https://github.com/TheDaolDNC-Internship-7th/AI-VOC.git (푸시는 사용자)
 
 ## 요약
 - **무엇을**: 팀원 React + FastAPI 프로토타입을 기준으로 저장소를 정리하고, macOS·Windows에서 같은 환경으로 개발할 수 있게 설정 파일을 추가했다.

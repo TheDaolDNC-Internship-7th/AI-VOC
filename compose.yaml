@@ -1,0 +1,28 @@
+# 로컬 개발용 DB (macOS·Windows 공통). 실행: docker compose up -d
+# 값은 루트 .env 에서 읽는다 (.env.example 을 복사해서 만든다). .env 가 없으면 아래 기본값을 쓴다.
+name: ai-voc
+
+services:
+  db:
+    image: pgvector/pgvector:pg17          # PostgreSQL 17 + pgvector 확장 포함
+    container_name: ai-voc-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-voc}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-voc}
+      POSTGRES_DB: ${POSTGRES_DB:-voc}
+      TZ: Asia/Seoul
+      PGTZ: Asia/Seoul
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"   # 내 PC에서만 접속
+    volumes:
+      - voc-pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro   # 볼륨을 처음 만들 때만 실행
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  voc-pgdata:
