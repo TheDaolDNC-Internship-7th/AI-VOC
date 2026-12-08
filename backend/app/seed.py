@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import random
-import sqlite3
 import struct
 import zlib
 from datetime import datetime, timedelta
@@ -157,27 +156,6 @@ def _washer(x: int, y: int) -> tuple[int, int, int]:
 def ensure() -> bool:
     if db.one("SELECT id FROM users LIMIT 1"):
         return False
-    legacy_path = config.resolve(config.get()["storage"]["db_path"])
-    if legacy_path.is_file():
-        with sqlite3.connect(legacy_path) as legacy:
-            legacy.row_factory = sqlite3.Row
-            try:
-                old_companies = [dict(r) for r in legacy.execute("SELECT * FROM companies ORDER BY id")]
-                old_users = [dict(r) for r in legacy.execute("SELECT * FROM users ORDER BY id")]
-            except sqlite3.OperationalError:
-                old_companies, old_users = [], []
-        if old_companies:
-            company_ids: dict[int, int] = {}
-            for row in old_companies:
-                old_id = row.pop("id")
-                company_ids[old_id] = db.insert("companies", row)
-            for row in old_users:
-                row.pop("id", None)
-                if row.get("company_id") is not None:
-                    row["company_id"] = company_ids.get(row["company_id"])
-                db.insert("users", row)
-            # Manual documents intentionally remain for the user to upload to PostgreSQL.
-            return True
     rnd = random.Random(42)
     now = datetime.now()
     created = (now - timedelta(days=40)).strftime("%Y-%m-%d %H:%M:%S")
