@@ -13,7 +13,7 @@ export default function Companies() {
   const [cat, setCat] = useState('')
   const toast = useToast()
   const load = () => api.get<Co[]>('/api/customer/companies' + qs({ q, category: cat })).then(setRows)
-  useEffect(() => { api.get<Co[]>('/api/customer/companies').then((r) => { setAll(r); setRows(r) }) }, [])
+  useEffect(() => { api.get<Co[]>('/api/customer/companies').then((r) => { setAll(r); setRows(r) }).catch((e) => toast(e.message, true)) }, [toast])
   useEffect(() => { load() }, [cat])
   const cats = [...new Set(all.map((c) => c.category))]
 

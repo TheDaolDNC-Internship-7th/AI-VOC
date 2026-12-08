@@ -38,7 +38,7 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
           </div>
         ))}
       </div>
-      <p className="small muted mt-16">※ 프로토타입은 비밀번호 없이 데모 계정으로 로그인합니다. 데이터 초기화: backend/data 폴더 삭제 후 백엔드 재시작.</p>
+      <p className="small muted mt-16">※ 프로토타입은 비밀번호 없이 데모 계정으로 로그인합니다.</p>
     </>
   )
 }

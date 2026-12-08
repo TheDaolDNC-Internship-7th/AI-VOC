@@ -7,7 +7,7 @@ server:
   cors_origins: ["http://localhost:3000", "http://127.0.0.1:3000"]
 
 storage:
-  db_path: data/voc.db        # SQLite (프로토타입). 본 개발은 PostgreSQL + pgvector 로 교체 예정
+  db_path: data/voc.db        # 이전 SQLite 데이터 보관 경로 (현재 런타임은 PostgreSQL)
   upload_dir: data/uploads    # 매뉴얼 원본·이미지, 고객 첨부 이미지
   log_dir: logs
 
@@ -20,7 +20,7 @@ ai:
   # fake   = 모델 없이 규칙 기반 플래너 + 템플릿 답변 (화면·흐름 확인용, 기본값)
   # openai = OpenAI 호환 서버 (Ollama, llama.cpp llama-server, vLLM 등) — tool calling 으로 에이전트 동작
   # 환경변수 VOC_AI_MODE 가 있으면 그 값이 우선
-  mode: fake
+  mode: openai
   base_url: http://127.0.0.1:11434/v1   # Ollama 기본 주소
   api_key: ollama
   timeout_s: 120

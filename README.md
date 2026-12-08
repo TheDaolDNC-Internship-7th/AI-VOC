@@ -6,7 +6,7 @@
 |---|---|
 | 프론트엔드 | React 19 + TypeScript + Vite (`frontend/`, 포트 3000) |
 | 백엔드 | Python 3.12 + FastAPI + uv (`backend/`, 포트 8000, API 문서 http://127.0.0.1:8000/docs) |
-| DB | PostgreSQL 17 + pgvector (Docker, `compose.yaml`) — 현재 프로토타입 코드는 아직 SQLite 사용 |
+| DB | PostgreSQL 17 + pgvector (Docker, `compose.yaml`) |
 | AI 모델 | 각자 PC의 Ollama (OpenAI 호환 API). 모델 교체는 `backend/config.yaml`에서만 |
 
 | 문서 | 내용 |
@@ -138,7 +138,8 @@ CPU에서 qwen3.5:4b는 답변 하나에 15~40초쯤 걸립니다. 임베딩 모
 | **데이터 전부 지우고 처음부터** | `docker compose down -v` 후 `docker compose up -d` |
 
 - 5432 포트를 이미 쓰고 있으면 `.env`의 `POSTGRES_PORT`와 `DATABASE_URL`의 포트를 함께 바꿉니다.
-- 프로토타입 데이터(SQLite)를 처음 상태로 돌리려면 백엔드를 끄고 `backend/data` 폴더를 지운 뒤 다시 실행합니다.
+- 앱 시작 시 PostgreSQL에 ERD 테이블이 자동 생성되고, 빈 DB에는 데모 업체·사용자 데이터가 자동 등록됩니다.
+- 기존 DB 볼륨에도 백엔드가 시작될 때 스키마를 적용합니다. Docker 초기화 SQL은 새 볼륨 생성 때 실행됩니다.
 
 ### 의존성 추가
 - 백엔드 `cd backend && uv add <패키지>`, 프론트 `cd frontend && npm install <패키지>` — lock 파일까지 함께 커밋합니다.

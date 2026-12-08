@@ -30,3 +30,21 @@ def upload_dir() -> Path:
     p = resolve(get()["storage"]["upload_dir"])
     p.mkdir(parents=True, exist_ok=True)
     return p
+
+
+def database_url() -> str:
+    """Resolve the local Compose PostgreSQL URL, including values in the root .env."""
+    if os.getenv("DATABASE_URL"):
+        return os.environ["DATABASE_URL"]
+    env_file = BASE_DIR.parent / ".env"
+    values: dict[str, str] = {}
+    if env_file.exists():
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            if "=" in line and not line.lstrip().startswith("#"):
+                key, value = line.split("=", 1)
+                values[key.strip()] = value.strip().strip("\"'")
+    user = os.getenv("POSTGRES_USER", values.get("POSTGRES_USER", "voc"))
+    password = os.getenv("POSTGRES_PASSWORD", values.get("POSTGRES_PASSWORD", "voc"))
+    database = os.getenv("POSTGRES_DB", values.get("POSTGRES_DB", "voc"))
+    port = os.getenv("POSTGRES_PORT", values.get("POSTGRES_PORT", "5432"))
+    return f"postgresql://{user}:{password}@127.0.0.1:{port}/{database}"
