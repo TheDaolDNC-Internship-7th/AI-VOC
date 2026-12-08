@@ -103,21 +103,25 @@ npm run dev
 | 업체 | 정하늘 (온누리 가전서비스) 외 | 인사 메시지·사용 도구 바꾸기, 매뉴얼·이미지 등록, 검색 테스트 |
 | 고객 | 김민준 외 | 업체 선택 → "세탁기에 OE 가 떠요", "내일 오후 3시 예약해 주세요", 사진 첨부 |
 
-### 실제 모델로 실행 (프로토타입)
+### AI 모드
 
-기본은 모델 없이 동작하는 가짜 AI 모드(`fake`)입니다. Ollama 모델로 돌리려면:
+`backend/config.yaml`의 기본값은 **`ai.mode: openai`(Ollama 대화 모델 사용)**, **`embedding.mode: hash`(모델 없는 해시 임베딩)** 입니다.
+Ollama가 꺼져 있으면 답변이 규칙 기반으로 대체되고 오류 로그가 남습니다. 모델 없이 화면만 확인하려면 가짜 AI 모드로 실행합니다.
 
 ```bash
 cd backend
 
-# macOS
-VOC_AI_MODE=openai VOC_EMBED_MODE=openai uv run python -m app
+# macOS — 모델 없이 (가짜 AI)
+VOC_AI_MODE=fake uv run python -m app
+# macOS — 임베딩도 Ollama(bge-m3)로
+VOC_EMBED_MODE=openai uv run python -m app
 
 # Windows PowerShell
-$env:VOC_AI_MODE="openai"; $env:VOC_EMBED_MODE="openai"; uv run python -m app
+$env:VOC_AI_MODE="fake"; uv run python -m app
+$env:VOC_EMBED_MODE="openai"; uv run python -m app
 ```
 
-CPU에서 qwen3.5:4b는 답변 하나에 15~40초쯤 걸립니다. 임베딩 모드를 바꾸면 저장된 벡터 차원이 달라지므로 `backend/data`를 지우고 다시 실행합니다.
+CPU에서 qwen3.5:4b는 답변 하나에 15~40초쯤 걸립니다. 임베딩 모드를 바꾸면 저장된 벡터와 맞지 않으므로 DB를 초기화(`docker compose down -v` → `up -d`)하고 다시 실행합니다.
 
 ---
 
@@ -137,35 +141,10 @@ CPU에서 qwen3.5:4b는 답변 하나에 15~40초쯤 걸립니다. 임베딩 모
 | psql 접속 | `docker compose exec db psql -U voc -d voc` |
 | **데이터 전부 지우고 처음부터** | `docker compose down -v` 후 `docker compose up -d` |
 
-- 5432 포트를 이미 쓰고 있으면 `.env`의 `POSTGRES_PORT`와 `DATABASE_URL`의 포트를 함께 바꿉니다.
+- 5432 포트를 이미 쓰고 있으면(예: PC에 PostgreSQL을 따로 설치한 경우) `.env`의 `POSTGRES_PORT`를 바꿉니다. 백엔드도 이 값을 읽습니다.
 - 앱 시작 시 PostgreSQL에 ERD 테이블이 자동 생성되고, 빈 DB에는 데모 업체·사용자 데이터가 자동 등록됩니다.
 - 기존 DB 볼륨에도 백엔드가 시작될 때 스키마를 적용합니다. Docker 초기화 SQL은 새 볼륨 생성 때 실행됩니다.
 
 ### 의존성 추가
 - 백엔드 `cd backend && uv add <패키지>`, 프론트 `cd frontend && npm install <패키지>` — lock 파일까지 함께 커밋합니다.
 - 다른 사람이 의존성을 바꾼 브랜치를 받으면 `uv sync` / `npm ci`를 다시 실행합니다.
-
----
-
-## 4. 브랜치·커밋
-
-| 브랜치 | 용도 |
-|---|---|
-| `main` | 배포용. 직접 커밋하지 않습니다 |
-| `dev` | 기본 개발 브랜치 |
-| 작업 브랜치 | `dev`에서 따서 작업하고 `dev`로 PR |
-
-커밋 메시지는 `vX.XX: 요약` 형식을 씁니다 (예: `v0.03: 지식 등록 API PostgreSQL 전환`).
-
----
-
-## 5. 자주 나는 문제
-
-| 증상 | 확인할 것 |
-|---|---|
-| `docker compose up` 실패 | Docker Desktop이 켜져 있는지. Windows는 WSL2 설치 여부 |
-| DB 포트 충돌 | `.env`의 `POSTGRES_PORT` 변경 (+ `DATABASE_URL`) |
-| 모델 호출 실패 / 연결 거부 | Ollama가 켜져 있는지(`ollama list`), `config.yaml`의 주소가 `http://127.0.0.1:11434/v1`인지 |
-| Windows에서 한글이 깨짐 | 파일을 UTF-8로 저장했는지, 파이썬 코드에서 `open(..., encoding="utf-8")`을 썼는지 |
-| 줄바꿈 때문에 파일 전체가 변경됨 | `git config core.autocrlf false` 후 다시 clone하거나 `git add --renormalize .` |
-| `npm ci` 경고: engines | Node 24로 맞추기 (`nvm use`) |
