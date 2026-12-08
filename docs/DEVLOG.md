@@ -1,6 +1,30 @@
 # DEVLOG.md
 
-## v0.02 (예정) — 2026-12-08
+날짜 단위로 기록한다. (2026-12-08 오후부터 커밋 버전 번호를 쓰지 않음 — 이전 항목의 vX.XX는 당시 커밋 표기)
+
+## 2026-12-08 (저녁) — DB 연결 안정화·스키마 통일·SQLite 제거 (`dev_lsh`)
+- `backend/app/db.py`: 전역 연결 1개 → `psycopg_pool` 연결 풀(1~10). 호출마다 연결을 빌리고 성공 commit / 예외 rollback → SQL 오류 후 전체 실패 문제 해결. `init()`/`close()` 추가, DB 미기동 시 안내 메시지
+- 스키마 통일: `infra/postgres/init/02-ai-voc-schema.sql` → `backend/app/schema.sql`로 옮기고 `db.py`의 `SCHEMA` 문자열 삭제. init SQL은 확장(01)만
+- SQLite 제거: `seed.py` 이관 코드·`import sqlite3`, `config.yaml` `storage.db_path` 삭제, 로컬 `backend/data/voc.db` 삭제
+- `config.database_url()`: `.env`의 `DATABASE_URL`도 읽고 `postgresql+psycopg://` 형식을 변환, `.env` 값 뒤 주석 무시
+- `config.yaml`: AI 기본 모드 = Ollama(`openai`) 주석 정리
+- 의존성: `psycopg[binary,pool]` (`psycopg-pool` 추가, `uv.lock` 갱신)
+- 검증: 격리 DB에서 전체 API·채팅·시드, SQL 오류 후 복구, 동시 쿼리 16개, DB 미기동 메시지 확인
+- 상세: `report/2026-12-08-db-fixes.md`
+
+## 2026-12-08 (오후) — 1차 구현 현황 점검, 커밋 규칙 변경
+- 팀원 커밋 반영 확인 (`dev`)
+  - `456d858`, `6c138e7`: 물리 ERD(260) 추가·수정, 요구사항·화면 정의서 docx 원본 추가
+  - `e4d8cd8` "업체 DB 저장 및 LLM 간단한 대화": SQLite → PostgreSQL(psycopg 3) 전환, 스키마 자동 생성(`db.py`, `infra/postgres/init/02-ai-voc-schema.sql`), 옛 SQLite 업체·사용자 이관, `ai.mode` 기본값 `openai`
+- 점검 결과 (격리한 테스트 DB에서 실행): 전체 API·채팅(매뉴얼 검색·예약·예약 조회)·지식 등록·검색 테스트 정상, 프론트 빌드 통과
+  - 발견한 문제: SQL 오류 1회 후 모든 DB 요청 실패(롤백 없음), 스키마 정의 이중 관리, ERD 대비 타입·pgvector·제약 미반영 → ARCHITECTURE "ERD(260) 대비 구현 차이", "1차 구현에서 확인된 문제"
+- `.gitignore`: Office·LibreOffice 잠금 파일(`~$*`, `.~lock.*#`) 추가
+- `.env.example`: `DATABASE_URL`을 비워 둠 (기존 `postgresql+psycopg://` 형식은 psycopg가 거부함, 비우면 `POSTGRES_*`로 조합)
+- README: AI 기본 모드(openai) 안내, 옛 SQLite 이관 주의, 포트 충돌 안내, 커밋 규칙을 Conventional Commits로 변경
+- 커밋 규칙 변경: 버전 번호 대신 기능 단위 `feat`/`fix`/`docs`/`refactor`/`chore`… (`docs/CLAUDE.md`, README)
+- 상세: `report/2026-12-08-impl-status.md`
+
+## 2026-12-08 — 아키텍처 결정 (커밋 v0.02)
 - 원격 저장소 연결: `origin` = https://github.com/TheDaolDNC-Internship-7th/AI-VOC.git
 - 브랜치 전략 확정: `dev` = 기본 개발 브랜치, `main` = 배포용.
 - 아키텍처 확정: DB는 PostgreSQL, 임베딩 저장·검색은 pgvector.
@@ -15,7 +39,7 @@
 - PRD 비기능 요구사항 4~6 추가, DEV_PLAN 갱신
 - 상세: `report/2026-12-08-architecture-decisions.md`
 
-## v0.01 (예정) — 2026-12-08
+## 2026-12-08 — 기준 프로토타입·개발 환경 (커밋 v0.01)
 - 기준 프로토타입 확정: 팀원 React + FastAPI 프로토타입 (`frontend/`, `backend/`, `README.md`, `docs/PROTOTYPE.md`).
   - 앞서 만든 정적 HTML 프로토타입(`prototype/`)과 그 보고서는 폐기·삭제.
 - 비기능 요구사항 추가: 프론트엔드 React, 백엔드 FastAPI 필수 / macOS·Windows 공통 개발 환경.

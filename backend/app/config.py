@@ -32,19 +32,33 @@ def upload_dir() -> Path:
     return p
 
 
-def database_url() -> str:
-    """Resolve the local Compose PostgreSQL URL, including values in the root .env."""
-    if os.getenv("DATABASE_URL"):
-        return os.environ["DATABASE_URL"]
+def _dotenv() -> dict[str, str]:
+    """저장소 루트 .env 를 읽는다 (환경변수가 아니면 반영되지 않는 값을 위해)."""
     env_file = BASE_DIR.parent / ".env"
     values: dict[str, str] = {}
     if env_file.exists():
         for line in env_file.read_text(encoding="utf-8").splitlines():
             if "=" in line and not line.lstrip().startswith("#"):
                 key, value = line.split("=", 1)
-                values[key.strip()] = value.strip().strip("\"'")
-    user = os.getenv("POSTGRES_USER", values.get("POSTGRES_USER", "voc"))
-    password = os.getenv("POSTGRES_PASSWORD", values.get("POSTGRES_PASSWORD", "voc"))
-    database = os.getenv("POSTGRES_DB", values.get("POSTGRES_DB", "voc"))
-    port = os.getenv("POSTGRES_PORT", values.get("POSTGRES_PORT", "5432"))
-    return f"postgresql://{user}:{password}@127.0.0.1:{port}/{database}"
+                values[key.strip()] = value.split(" #", 1)[0].strip().strip("\"'")
+    return values
+
+
+def database_url() -> str:
+    """PostgreSQL 접속 주소. 우선순위: 환경변수 DATABASE_URL > .env DATABASE_URL > POSTGRES_* 로 조합.
+
+    SQLAlchemy 형식(postgresql+psycopg://)도 받아서 psycopg 형식(postgresql://)으로 바꾼다.
+    """
+    values = _dotenv()
+    url = os.getenv("DATABASE_URL") or values.get("DATABASE_URL")
+    if url:
+        scheme, sep, rest = url.partition("://")
+        if sep and scheme.startswith("postgresql+"):
+            url = f"postgresql://{rest}"
+        return url
+
+    def get(key: str, default: str) -> str:
+        return os.getenv(key) or values.get(key) or default
+
+    return (f"postgresql://{get('POSTGRES_USER', 'voc')}:{get('POSTGRES_PASSWORD', 'voc')}"
+            f"@127.0.0.1:{get('POSTGRES_PORT', '5432')}/{get('POSTGRES_DB', 'voc')}")

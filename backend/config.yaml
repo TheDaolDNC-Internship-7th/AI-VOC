@@ -1,5 +1,5 @@
 # AI VOC 상담 플랫폼 프로토타입 설정 (코드 수정 없이 모델·제한값 교체)
-# 상대 경로는 backend/ 기준
+# 상대 경로는 backend/ 기준. DB 접속 정보는 루트 .env (POSTGRES_* 또는 DATABASE_URL)
 
 server:
   host: 127.0.0.1
@@ -7,7 +7,6 @@ server:
   cors_origins: ["http://localhost:3000", "http://127.0.0.1:3000"]
 
 storage:
-  db_path: data/voc.db        # 이전 SQLite 데이터 보관 경로 (현재 런타임은 PostgreSQL)
   upload_dir: data/uploads    # 매뉴얼 원본·이미지, 고객 첨부 이미지
   log_dir: logs
 
@@ -17,8 +16,8 @@ upload:
   chat_image_exts: [".png", ".jpg", ".jpeg", ".webp"]
 
 ai:
-  # fake   = 모델 없이 규칙 기반 플래너 + 템플릿 답변 (화면·흐름 확인용, 기본값)
-  # openai = OpenAI 호환 서버 (Ollama, llama.cpp llama-server, vLLM 등) — tool calling 으로 에이전트 동작
+  # openai = OpenAI 호환 서버 (Ollama 기본, llama.cpp llama-server, vLLM 등) — tool calling 으로 에이전트 동작 (기본값)
+  # fake   = 모델 없이 규칙 기반 플래너 + 템플릿 답변 (Ollama 없이 화면·흐름만 확인할 때)
   # 환경변수 VOC_AI_MODE 가 있으면 그 값이 우선
   mode: openai
   base_url: http://127.0.0.1:11434/v1   # Ollama 기본 주소
