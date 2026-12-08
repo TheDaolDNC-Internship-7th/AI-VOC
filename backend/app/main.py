@@ -27,10 +27,15 @@ for r in (auth.router, admin.router, company.router, customer.router):
 
 @app.on_event("startup")
 def startup() -> None:
-    db.conn()
+    db.init()
     if seed.ensure():
         log.info("데모 데이터를 만들었습니다.")
     log.info("AI 모드: %s, 임베딩: %s", ai.mode(), config.get()["embedding"]["mode"])
+
+
+@app.on_event("shutdown")
+def shutdown() -> None:
+    db.close()
 
 
 @app.exception_handler(Exception)
