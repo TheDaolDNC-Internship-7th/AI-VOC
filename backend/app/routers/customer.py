@@ -1,0 +1,130 @@
+"""화면3: 일반 사용자(고객) — 상담할 업체 선택, 업체 상담 채팅, 채팅 내역."""
+from __future__ import annotations
+
+import time
+import uuid
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel
+
+from .. import config, db
+from ..deps import role
+from ..services import agent, audit
+
+router = APIRouter(prefix="/api/customer", tags=["customer"])
+customer = role("customer")
+
+
+def message_view(m: dict) -> dict:
+    return {**m, "trace": db.jload(m["trace"], []), "sources": db.jload(m["sources"], []),
+            "image_url": f"/api/files/{m['image_path']}" if m.get("image_path") else None}
+
+
+@router.get("/companies")
+def companies(q: str = "", category: str = "", _u: dict = Depends(customer)):
+    where, params = ["status = 'active'"], []
+    if q:
+        where.append("(name LIKE ? OR description LIKE ?)")
+        params += [f"%{q}%"] * 2
+    if category:
+        where.append("category = ?")
+        params.append(category)
+    rows = db.all(f"""SELECT id, name, category, description, address, phone, open_time, close_time, tools
+                      FROM companies WHERE {' AND '.join(where)} ORDER BY id""", params)
+    for r in rows:
+        r["tools"] = db.jload(r["tools"], [])
+    return rows
+
+
+@router.get("/conversations")
+def conversations(u: dict = Depends(customer)):
+    return db.all("""SELECT v.id, v.title, v.company_id, c.name AS company_name, v.created_at, v.updated_at,
+                            (SELECT content FROM messages m WHERE m.conversation_id = v.id ORDER BY m.id DESC LIMIT 1) AS last_message
+                     FROM conversations v JOIN companies c ON c.id = v.company_id
+                     WHERE v.customer_id = ? ORDER BY v.updated_at DESC""", (u["id"],))
+
+
+class NewConvIn(BaseModel):
+    company_id: int
+
+
+@router.post("/conversations")
+def new_conversation(body: NewConvIn, u: dict = Depends(customer)):
+    c = db.one("SELECT * FROM companies WHERE id = ? AND status = 'active'", (body.company_id,))
+    if not c:
+        raise HTTPException(404, "상담할 수 없는 업체입니다.")
+    now = db.now()
+    cid = db.insert("conversations", {"company_id": c["id"], "customer_id": u["id"], "title": "새 상담",
+                                      "created_at": now, "updated_at": now})
+    greeting = c.get("greeting") or f"안녕하세요, {c['name']}입니다. 무엇을 도와드릴까요?"
+    db.insert("messages", {"conversation_id": cid, "role": "assistant", "content": greeting,
+                           "trace": db.jdump([{"tool": "greeting", "label": "디폴트 인사 메시지", "ok": True, "ms": 0}]),
+                           "created_at": now})
+    audit.log("chat.start", user=u, target=f"company:{c['id']} {c['name']}")
+    return {"id": cid}
+
+
+def _my_conv(cid: int, u: dict) -> dict:
+    v = db.one("SELECT * FROM conversations WHERE id = ? AND customer_id = ?", (cid, u["id"]))
+    if not v:
+        raise HTTPException(404, "상담 내역 없음")
+    return v
+
+
+@router.get("/conversations/{cid}")
+def conversation(cid: int, u: dict = Depends(customer)):
+    v = _my_conv(cid, u)
+    c = db.one("SELECT id, name, category, phone, tools FROM companies WHERE id = ?", (v["company_id"],))
+    c["tools"] = db.jload(c["tools"], [])
+    msgs = [message_view(m) for m in db.all("SELECT * FROM messages WHERE conversation_id = ? ORDER BY id", (cid,))]
+    return {**v, "company": c, "messages": msgs}
+
+
+@router.delete("/conversations/{cid}")
+def delete_conversation(cid: int, u: dict = Depends(customer)):
+    _my_conv(cid, u)
+    db.run("DELETE FROM conversations WHERE id = ?", (cid,))
+    audit.log("chat.delete", user=u, target=f"conversation:{cid}")
+    return {"ok": True}
+
+
+@router.post("/conversations/{cid}/messages")
+async def send(cid: int, text: str = Form(""), image: UploadFile | None = File(default=None),
+               u: dict = Depends(customer)):
+    v = _my_conv(cid, u)
+    company = db.one("SELECT * FROM companies WHERE id = ?", (v["company_id"],))
+    if company["status"] != "active":
+        raise HTTPException(403, "현재 상담이 중지된 업체입니다.")
+    text = text.strip()
+    img_rel, img_path = None, None
+    if image and image.filename:
+        ext = Path(image.filename).suffix.lower()
+        if ext not in config.get()["upload"]["chat_image_exts"]:
+            raise HTTPException(400, "이미지(png, jpg, webp)만 첨부할 수 있습니다.")
+        img_rel = f"chat/{cid}/{uuid.uuid4().hex[:10]}{ext}"
+        img_path = config.upload_dir() / img_rel
+        img_path.parent.mkdir(parents=True, exist_ok=True)
+        img_path.write_bytes(await image.read())
+    if not text and not img_path:
+        raise HTTPException(400, "메시지를 입력하세요.")
+    now = db.now()
+    db.insert("messages", {"conversation_id": cid, "role": "user", "content": text, "image_path": img_rel,
+                           "created_at": now})
+    if v["title"] == "새 상담" and text:
+        db.update("conversations", cid, {"title": text[:30]})
+    t0 = time.perf_counter()
+    try:
+        r = agent.respond(company, u, cid, text, img_path)
+    except Exception as e:  # noqa: BLE001
+        audit.log("chat.message", user=u, target=f"company:{company['id']}", result="fail", detail=str(e))
+        r = {"content": "일시적인 오류로 답변하지 못했습니다. 잠시 후 다시 시도해 주세요.", "trace": [], "sources": [],
+             "latency_ms": int((time.perf_counter() - t0) * 1000)}
+    else:
+        audit.log("chat.message", user=u, target=f"company:{company['id']} {company['name']}",
+                  detail="도구: " + (", ".join(t["tool"] for t in r["trace"]) or "없음"), latency_ms=r["latency_ms"])
+    mid = db.insert("messages", {"conversation_id": cid, "role": "assistant", "content": r["content"],
+                                 "trace": db.jdump(r["trace"]), "sources": db.jdump(r["sources"]),
+                                 "latency_ms": r["latency_ms"], "created_at": db.now()})
+    db.update("conversations", cid, {"updated_at": db.now()})
+    return message_view(db.one("SELECT * FROM messages WHERE id = ?", (mid,)))

@@ -1,0 +1,13 @@
+[project]
+name = "voc-agent-backend"
+version = "0.1.0"
+description = "AI VOC 상담 플랫폼 프로토타입 백엔드 (FastAPI) — 멀티 업체·RAG·에이전트"
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "python-multipart>=0.0.9",
+    "pyyaml>=6",
+    "httpx>=0.27",
+    "pypdf>=4",
+]

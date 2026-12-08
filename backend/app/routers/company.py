@@ -1,0 +1,226 @@
+"""화면2: 업체 — 기본 정보, 상담 설정(인사 메시지·말투·도구), 지식(매뉴얼) 등록, 예약·상담 현황."""
+from __future__ import annotations
+
+import time
+import uuid
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel
+
+from .. import config, db
+from ..deps import role
+from ..services import agent, ai, audit, rag
+
+router = APIRouter(prefix="/api/company", tags=["company"])
+manager = role("company")
+
+
+def my_company(u: dict) -> dict:
+    c = db.one("SELECT * FROM companies WHERE id = ?", (u["company_id"],))
+    if not c:
+        raise HTTPException(404, "소속 업체가 없습니다.")
+    return c
+
+
+def company_view(c: dict) -> dict:
+    return {**c, "tools": db.jload(c["tools"], []), "closed_days": db.jload(c["closed_days"], [])}
+
+
+@router.get("/me")
+def get_me(u: dict = Depends(manager)):
+    c = company_view(my_company(u))
+    c["stats"] = {
+        "docs": db.one("SELECT COUNT(*) n FROM knowledge_docs WHERE company_id=?", (c["id"],))["n"],
+        "chunks": db.one("SELECT COUNT(*) n FROM knowledge_chunks WHERE company_id=?", (c["id"],))["n"],
+        "conversations": db.one("SELECT COUNT(*) n FROM conversations WHERE company_id=?", (c["id"],))["n"],
+        "bookings": db.one("SELECT COUNT(*) n FROM bookings WHERE company_id=? AND status='booked'", (c["id"],))["n"],
+    }
+    c["tool_catalog"] = [
+        {"key": "search_manual", "label": "매뉴얼 검색 (RAG)", "desc": "등록한 지식에서 답을 찾아 응답"},
+        {"key": "analyze_image", "label": "이미지 인식", "desc": "고객이 보낸 사진을 비전 모델로 분석"},
+        {"key": "booking", "label": "일정 예약", "desc": "빈 시간 조회·예약 생성·예약 조회"},
+    ]
+    return c
+
+
+class CompanyIn(BaseModel):
+    name: str | None = None
+    category: str | None = None
+    description: str | None = None
+    address: str | None = None
+    phone: str | None = None
+    email: str | None = None
+    open_time: str | None = None
+    close_time: str | None = None
+    closed_days: list[int] | None = None
+    greeting: str | None = None
+    fallback_message: str | None = None
+    persona: str | None = None
+    tools: list[str] | None = None
+
+
+@router.put("/me")
+def put_me(body: CompanyIn, u: dict = Depends(manager)):
+    c = my_company(u)
+    data = body.model_dump(exclude_none=True)
+    if "tools" in data:
+        data["tools"] = db.jdump([t for t in data["tools"] if t in agent.TOOL_GROUPS])
+    if "closed_days" in data:
+        data["closed_days"] = db.jdump(sorted(set(d for d in data["closed_days"] if 0 <= d <= 6)))
+    db.update("companies", c["id"], data)
+    audit.log("company.update", user=u, target=f"company:{c['id']}", detail=", ".join(data))
+    return company_view(db.one("SELECT * FROM companies WHERE id = ?", (c["id"],)))
+
+
+# ---------------------------------------------------------------- 지식(매뉴얼)
+
+@router.get("/knowledge")
+def list_docs(u: dict = Depends(manager)):
+    c = my_company(u)
+    rows = db.all("SELECT * FROM knowledge_docs WHERE company_id = ? ORDER BY id DESC", (c["id"],))
+    for r in rows:
+        r["file_url"] = f"/api/files/{r['stored_path']}" if r["stored_path"] else None
+    return rows
+
+
+@router.post("/knowledge")
+async def upload_doc(file: UploadFile | None = File(default=None), title: str = Form(""),
+                     text: str = Form(""), image_caption: str = Form(""), tags: str = Form(""),
+                     auto_caption: bool = Form(False), u: dict = Depends(manager)):
+    """파일(.txt .md .pdf 이미지) 또는 직접 입력한 텍스트를 지식으로 등록."""
+    c = my_company(u)
+    cfg = config.get()["upload"]
+    t0 = time.perf_counter()
+    if file and file.filename:
+        ext = Path(file.filename).suffix.lower()
+        if ext not in cfg["manual_exts"]:
+            raise HTTPException(400, f"지원하지 않는 형식입니다: {ext}")
+        data = await file.read()
+        if len(data) > cfg["max_mb"] * 2**20:
+            raise HTTPException(400, f"최대 {cfg['max_mb']}MB 까지 올릴 수 있습니다.")
+        rel = f"kb/{c['id']}/{uuid.uuid4().hex[:10]}{ext}"
+        kind = "image" if ext in (".png", ".jpg", ".jpeg", ".webp") else "pdf" if ext == ".pdf" else "text"
+        name = file.filename
+    elif text.strip():
+        data, ext, kind, name = text.encode("utf-8"), ".md", "text", None
+        rel = f"kb/{c['id']}/{uuid.uuid4().hex[:10]}.md"
+    else:
+        raise HTTPException(400, "파일 또는 텍스트를 입력하세요.")
+    path = config.upload_dir() / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    caption = image_caption.strip()
+    if kind == "image" and (auto_caption or not caption):
+        try:
+            gen = ai.describe_image(path, company_id=c["id"])
+            caption = f"{caption}\n{gen}".strip() if caption else gen
+        except ai.AIError as e:
+            audit.log("knowledge.caption", user=u, result="fail", detail=str(e))
+    doc_id = db.insert("knowledge_docs", {
+        "company_id": c["id"], "title": title.strip() or (name or "직접 입력 지식"), "kind": kind,
+        "filename": name, "stored_path": rel, "image_caption": caption if kind == "image" else None,
+        "tags": tags.strip(), "status": "ready", "created_at": db.now()})
+    try:
+        n = rag.ingest(doc_id)
+    except Exception as e:  # noqa: BLE001
+        db.update("knowledge_docs", doc_id, {"status": "error", "error": str(e)[:300]})
+        audit.log("knowledge.upload", user=u, target=f"doc:{doc_id}", result="fail", detail=str(e))
+        raise HTTPException(400, f"지식 등록 실패: {e}") from e
+    audit.log("knowledge.upload", user=u, target=f"doc:{doc_id}", detail=f"{kind}, 청크 {n}개",
+              latency_ms=int((time.perf_counter() - t0) * 1000))
+    return db.one("SELECT * FROM knowledge_docs WHERE id = ?", (doc_id,))
+
+
+class CaptionIn(BaseModel):
+    image_caption: str
+    tags: str = ""
+
+
+@router.put("/knowledge/{doc_id}/caption")
+def update_caption(doc_id: int, body: CaptionIn, u: dict = Depends(manager)):
+    """이미지 매뉴얼의 설명 메타데이터 수정 → 재임베딩."""
+    c = my_company(u)
+    d = db.one("SELECT * FROM knowledge_docs WHERE id = ? AND company_id = ?", (doc_id, c["id"]))
+    if not d or d["kind"] != "image":
+        raise HTTPException(404, "이미지 지식이 아닙니다.")
+    db.update("knowledge_docs", doc_id, {"image_caption": body.image_caption, "tags": body.tags})
+    rag.ingest(doc_id)
+    audit.log("knowledge.caption", user=u, target=f"doc:{doc_id}")
+    return {"ok": True}
+
+
+@router.get("/knowledge/{doc_id}/chunks")
+def doc_chunks(doc_id: int, u: dict = Depends(manager)):
+    c = my_company(u)
+    rows = db.all("SELECT id, seq, text, meta FROM knowledge_chunks WHERE doc_id = ? AND company_id = ? ORDER BY seq",
+                  (doc_id, c["id"]))
+    return [{**r, "meta": db.jload(r["meta"], {})} for r in rows]
+
+
+@router.delete("/knowledge/{doc_id}")
+def delete_doc(doc_id: int, u: dict = Depends(manager)):
+    c = my_company(u)
+    d = db.one("SELECT * FROM knowledge_docs WHERE id = ? AND company_id = ?", (doc_id, c["id"]))
+    if not d:
+        raise HTTPException(404, "문서 없음")
+    db.run("DELETE FROM knowledge_docs WHERE id = ?", (doc_id,))
+    if d["stored_path"]:
+        (config.upload_dir() / d["stored_path"]).unlink(missing_ok=True)
+    audit.log("knowledge.delete", user=u, target=f"doc:{doc_id} {d['title']}")
+    return {"ok": True}
+
+
+class SearchIn(BaseModel):
+    query: str
+
+
+@router.post("/knowledge/search-test")
+def search_test(body: SearchIn, u: dict = Depends(manager)):
+    """임베딩·검색 품질을 업체가 직접 확인하는 RAG 테스트."""
+    c = my_company(u)
+    hits = rag.search(c["id"], body.query, top_k=5)
+    return [{k: h[k] for k in ("doc_title", "score", "vector", "keyword", "text", "meta")} for h in hits]
+
+
+# ---------------------------------------------------------------- 예약·상담 현황
+
+@router.get("/bookings")
+def bookings(u: dict = Depends(manager)):
+    c = my_company(u)
+    return db.all("""SELECT b.*, u.name AS customer_name, u.phone AS customer_phone FROM bookings b
+                     JOIN users u ON u.id = b.customer_id WHERE b.company_id = ? ORDER BY b.slot_at DESC""", (c["id"],))
+
+
+class BookingStatusIn(BaseModel):
+    status: str
+
+
+@router.patch("/bookings/{bid}")
+def booking_status(bid: int, body: BookingStatusIn, u: dict = Depends(manager)):
+    c = my_company(u)
+    if body.status not in ("booked", "done", "canceled"):
+        raise HTTPException(400, "잘못된 상태")
+    if not db.one("SELECT id FROM bookings WHERE id = ? AND company_id = ?", (bid, c["id"])):
+        raise HTTPException(404, "예약 없음")
+    db.update("bookings", bid, {"status": body.status})
+    audit.log("booking.status", user=u, target=f"booking:{bid}", detail=body.status)
+    return {"ok": True}
+
+
+@router.get("/conversations")
+def conversations(u: dict = Depends(manager)):
+    c = my_company(u)
+    return db.all("""SELECT v.id, v.title, v.created_at, v.updated_at, u.name AS customer_name,
+                            (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = v.id) AS messages
+                     FROM conversations v JOIN users u ON u.id = v.customer_id
+                     WHERE v.company_id = ? ORDER BY v.updated_at DESC""", (c["id"],))
+
+
+@router.get("/conversations/{cid}/messages")
+def conversation_messages(cid: int, u: dict = Depends(manager)):
+    c = my_company(u)
+    if not db.one("SELECT id FROM conversations WHERE id = ? AND company_id = ?", (cid, c["id"])):
+        raise HTTPException(404, "상담 없음")
+    from .customer import message_view
+    return [message_view(m) for m in db.all("SELECT * FROM messages WHERE conversation_id = ? ORDER BY id", (cid,))]

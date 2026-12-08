@@ -1,0 +1,50 @@
+# AI VOC 상담 플랫폼 프로토타입 설정 (코드 수정 없이 모델·제한값 교체)
+# 상대 경로는 backend/ 기준
+
+server:
+  host: 127.0.0.1
+  port: 8000
+  cors_origins: ["http://localhost:3000", "http://127.0.0.1:3000"]
+
+storage:
+  db_path: data/voc.db        # SQLite (프로토타입). 본 개발은 PostgreSQL + pgvector 로 교체 예정
+  upload_dir: data/uploads    # 매뉴얼 원본·이미지, 고객 첨부 이미지
+  log_dir: logs
+
+upload:
+  max_mb: 20
+  manual_exts: [".txt", ".md", ".pdf", ".png", ".jpg", ".jpeg", ".webp"]
+  chat_image_exts: [".png", ".jpg", ".jpeg", ".webp"]
+
+ai:
+  # fake   = 모델 없이 규칙 기반 플래너 + 템플릿 답변 (화면·흐름 확인용, 기본값)
+  # openai = OpenAI 호환 서버 (Ollama, llama.cpp llama-server, vLLM 등) — tool calling 으로 에이전트 동작
+  # 환경변수 VOC_AI_MODE 가 있으면 그 값이 우선
+  mode: fake
+  base_url: http://127.0.0.1:11434/v1   # Ollama 기본 주소
+  api_key: ollama
+  timeout_s: 120
+  chat_model: qwen3.5:4b                # 상담 에이전트(플래너 + 답변)
+  vision_model: qwen3.5:4b              # 이미지 인식 도구 (비전 지원 모델)
+  max_tool_rounds: 3                    # 에이전트가 도구를 부를 수 있는 최대 횟수
+  temperature: 0.3
+  # 서버별 추가 요청 필드. Ollama 의 thinking 모델(qwen3.5 등)은 생각 끄기로 응답 시간이 크게 준다
+  extra_body: {reasoning_effort: "none"}
+
+embedding:
+  # hash   = 글자 n-gram 해시 벡터 (모델 불필요, 성능 낮음 — 프로토타입용)
+  # openai = OpenAI 호환 /v1/embeddings (예: ollama pull bge-m3)
+  mode: hash
+  model: bge-m3
+  dim: 512                    # hash 모드 차원
+
+rag:
+  chunk_chars: 500
+  chunk_overlap: 80
+  top_k: 3
+  vector_weight: 0.5          # 하이브리드 검색: 벡터(의미) 비중. 나머지는 키워드(글자 n-gram·코드) 비중
+  min_score: 0.2              # 이 점수 미만이면 '관련 매뉴얼 없음' 으로 처리
+
+booking:
+  days_ahead: 7               # 예약 가능한 날짜 범위
+  slot_minutes: 60

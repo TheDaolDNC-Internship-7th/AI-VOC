@@ -1,0 +1,23 @@
+# 개인 Claude 지침 (공유하지 않음)
+docs/CLAUDE.md
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 에디터 (공유 설정 .vscode/settings.json, extensions.json 은 커밋)
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+.idea/
+
+# 환경 변수·비밀값
+.env
+.env.*
+
+# Python / Node 공통 (하위 .gitignore 와 별도로 한 번 더)
+__pycache__/
+.venv/
+node_modules/
+*.tsbuildinfo

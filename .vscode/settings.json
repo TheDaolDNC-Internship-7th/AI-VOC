@@ -1,0 +1,10 @@
+{
+  "files.eol": "\n",
+  "files.encoding": "utf8",
+  "files.insertFinalNewline": true,
+  "files.trimTrailingWhitespace": true,
+  "editor.tabSize": 2,
+  "[python]": { "editor.tabSize": 4 },
+  "typescript.tsdk": "frontend/node_modules/typescript/lib",
+  "python.terminal.activateEnvironment": false
+}
