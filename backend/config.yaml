@@ -39,8 +39,7 @@ embedding:
   # openai = OpenAI 호환 /v1/embeddings (예: ollama pull bge-m3)
   mode: openai
   model: bge-m3
-  dim: 1024                   # bge-m3 출력 차원 (pgvector vector(1024))
-  dim: 512                    # hash 모드 차원
+  dim: 1024                   # bge-m3 출력 차원 = pgvector vector(1024). hash 모드도 이 차원으로 만든다
   batch_size: 32              # openai 모드: 한 번에 보내는 청크 수. CPU bge-m3 는 32개에 약 20초 → ai.timeout_s(120) 안에 끝나게
 
 rag:

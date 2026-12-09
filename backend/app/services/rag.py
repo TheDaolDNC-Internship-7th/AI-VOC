@@ -24,40 +24,7 @@ def _split_sections(text: str) -> list[tuple[str, str]]:
     return sections or [("", text.strip())]
 
 
-def _split_long_paragraph(text: str, size: int) -> list[str]:
-    sentences = [s.strip() for s in re.split(r"(?<=[.!?。！？])\s+|\n+", text) if s.strip()]
-    units: list[str] = []
-    for sentence in sentences or [text]:
-        if len(sentence) <= size:
-            units.append(sentence)
-            continue
-        fragment = ""
-        for word in sentence.split():
-            if len(word) > size:
-                if fragment:
-                    units.append(fragment)
-                    fragment = ""
-                units.extend(word[i:i + size] for i in range(0, len(word), size))
-            elif fragment and len(fragment) + len(word) + 1 > size:
-                units.append(fragment)
-                fragment = word
-            else:
-                fragment = f"{fragment} {word}".strip()
-        if fragment:
-            units.append(fragment)
-
-    parts: list[str] = []
-    current = ""
-    for unit in units:
-        if current and len(current) + len(unit) + 1 > size:
-            parts.append(current)
-            current = unit
-        else:
-            current = f"{current}\n{unit}".strip()
-    if current:
-        parts.append(current)
-    return parts
-_SENT_SPLIT = re.compile(r"(?<=[.!?。])\s+")
+_SENT_SPLIT = re.compile(r"(?<=[.!?。！？])\s+")
 
 
 def _units(body: str) -> list[tuple[str, str]]:
@@ -117,28 +84,6 @@ def chunk_text(text: str) -> list[tuple[str, str]]:
         if cur:
             out.append((head, text_of(cur)))
     return out
-
-
-def chunk_text(text: str) -> list[tuple[str, str]]:
-    """제목·문단·문장 순으로 경계를 유지하고 같은 섹션 안에서만 약간 겹친다."""
-    rag_cfg = config.get()["rag"]
-    size, overlap = rag_cfg["chunk_chars"], rag_cfg["chunk_overlap"]
-    output: list[tuple[str, str]] = []
-    for heading, body in _split_sections(text):
-        paragraphs = [p.strip() for p in re.split(r"\n\s*\n", body) if p.strip()]
-        current = ""
-        for paragraph in paragraphs:
-            parts = _split_long_paragraph(paragraph, size) if len(paragraph) > size else [paragraph]
-            for part in parts:
-                if current and len(current) + len(part) + 1 > size:
-                    output.append((heading, current))
-                    tail = current[-overlap:].lstrip() if overlap else ""
-                    current = f"{tail}\n{part}" if tail and len(tail) + len(part) + 1 <= size else part
-                else:
-                    current = f"{current}\n{part}".strip()
-        if current:
-            output.append((heading, current))
-    return output
 
 
 def _vector_literal(values: list[float]) -> str:
@@ -243,8 +188,9 @@ def lexical(query: str, text: str) -> float:
     return score
 
 
-def search(company_id: int, query: str, top_k: int | None = None) -> list[dict]:
-    """같은 업체의 pgvector 코사인 검색 후보를 가져와 키워드 점수로 재정렬한다."""
+def score_chunks(company_id: int, query: str, top_k: int | None = None) -> list[dict]:
+    """같은 업체 청크를 pgvector 코사인 거리로 후보(top_k × 5, 최소 20개)를 뽑고 하이브리드 점수로 재정렬한다 (높은 순).
+    하이브리드 점수 = vector_weight × 코사인 + (1 − vector_weight) × 키워드 점수."""
     rag_cfg = config.get()["rag"]
     top_k = top_k or rag_cfg["top_k"]
     query_vector = ai.embed([query], company_id=company_id)[0]
@@ -253,43 +199,22 @@ def search(company_id: int, query: str, top_k: int | None = None) -> list[dict]:
         raise ValueError(f"질문 임베딩 차원 {len(query_vector)}이 DB 차원 {expected_dim}과 다릅니다.")
     literal = _vector_literal(query_vector)
     candidates = max(top_k * 5, 20)
-    rows = db.all("""SELECT c.id, c.text, c.meta, d.title,
+    rows = db.all("""SELECT c.id, c.doc_id, c.seq, c.text, c.meta, d.title,
                            1 - (c.embedding_vector <=> ?::vector) AS vector_score
                     FROM knowledge_chunks c JOIN knowledge_docs d ON d.id = c.doc_id
                     WHERE c.company_id = ? AND c.embedding_vector IS NOT NULL AND d.status = 'ready'
                     ORDER BY c.embedding_vector <=> ?::vector LIMIT ?""",
                   (literal, company_id, literal, candidates))
+    vector_weight = rag_cfg.get("vector_weight", 0.5)
     scored = []
-    vector_weight = rag_cfg.get("vector_weight", 0.7)
     for row in rows:
         vector_score = float(row["vector_score"] or 0)
         keyword_score = lexical(query, row["text"])
         score = vector_weight * vector_score + (1 - vector_weight) * keyword_score
-        meta = db.jload(row["meta"], {})
-        scored.append({"chunk_id": row["id"], "doc_title": row["title"], "score": round(score, 3),
-                       "vector": round(vector_score, 3), "keyword": round(keyword_score, 3),
-                       "text": row["text"], "meta": meta})
+        scored.append({"chunk_id": row["id"], "doc_id": row["doc_id"], "seq": row["seq"], "doc_title": row["title"],
+                       "score": round(score, 3), "vector": round(vector_score, 3), "keyword": round(keyword_score, 3),
+                       "text": row["text"], "meta": db.jload(row["meta"], {})})
     scored.sort(key=lambda item: item["score"], reverse=True)
-    return [item for item in scored[:top_k] if item["score"] >= rag_cfg["min_score"]]
-def score_chunks(company_id: int, query: str) -> list[dict]:
-    """업체 지식 안의 모든 청크 점수 (높은 순). 업체 간 데이터 격리.
-    하이브리드 점수 = vector_weight × 코사인 + (1 − vector_weight) × 키워드 점수.
-    프로토타입은 파이썬 계산 — 본 개발은 pgvector(코사인) + pg_trgm(키워드) SQL 로 교체."""
-    rows = db.all("""SELECT c.id, c.doc_id, c.seq, c.text, c.meta, c.embedding, d.title FROM knowledge_chunks c
-                     JOIN knowledge_docs d ON d.id = c.doc_id WHERE c.company_id = ?""", (company_id,))
-    if not rows:
-        return []
-    qv = ai.embed([query], company_id=company_id)[0]
-    w = config.get()["rag"].get("vector_weight", 0.5)
-    scored = []
-    for r in rows:
-        emb = db.jload(r["embedding"], [])
-        vec = _cos(qv, emb) if len(emb) == len(qv) else 0.0      # 차원이 다르면(임베딩 모델 변경 후 재색인 안 함) 비교하지 않음
-        lex = lexical(query, r["text"])
-        scored.append({"chunk_id": r["id"], "doc_id": r["doc_id"], "seq": r["seq"], "doc_title": r["title"],
-                       "score": round(w * vec + (1 - w) * lex, 3), "vector": round(vec, 3), "keyword": round(lex, 3),
-                       "text": r["text"], "meta": db.jload(r["meta"], {})})
-    scored.sort(key=lambda x: x["score"], reverse=True)
     return scored
 
 
@@ -338,5 +263,5 @@ def search(company_id: int, query: str, top_k: int | None = None, window: int | 
     rc = config.get()["rag"]
     top_k = top_k or rc["top_k"]
     window = rc.get("neighbor_window", 0) if window is None else window
-    hits = [h for h in score_chunks(company_id, query)[:top_k] if h["score"] >= rc["min_score"]]
+    hits = [h for h in score_chunks(company_id, query, top_k)[:top_k] if h["score"] >= rc["min_score"]]
     return expand(hits, window)
