@@ -14,3 +14,12 @@ dependencies = [
     "rapidocr>=3.10",
     "onnxruntime>=1.20",
 ]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

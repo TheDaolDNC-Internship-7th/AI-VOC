@@ -24,5 +24,7 @@
 7. [ ] 인증: `users.email` UNIQUE + `password_hash`, 비밀번호 + JWT (NFR-05)
 8. [ ] 지식 등록 백그라운드 처리 (`status: processing → ready/error`)
 9. [ ] SSE 답변 스트리밍 (우선순위 낮음)
-10. [ ] 테스트 (pytest / Vitest) — Phase 0-11과 같이
+10. [ ] 테스트 (pytest / Vitest) — Phase 0-11과 같이. pytest 도입·청킹 테스트 6개 (`feat/chunking`)
+11. [x] 청킹 개선 + 앞뒤 청크 붙이기 + 검색 평가 세트로 `min_score` 결정 (`feat/chunking`, 2026-12-09)
+12. [ ] PDF 텍스트 추출 개선 (PyMuPDF, 스캔 페이지만 OCR) — 라이선스(AGPL) 팀 확인 필요
 - 순서·담당은 팀 논의로 확정한다.

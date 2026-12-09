@@ -5,7 +5,7 @@ import time
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 
 from .. import config, db
@@ -84,11 +84,46 @@ def list_docs(u: dict = Depends(manager)):
     return rows
 
 
+def _ingest_job(doc_id: int, u: dict, auto_caption: bool, t0: float) -> None:
+    """백그라운드: (이미지면 설명 생성) → 청크·임베딩 → status ready / error.
+
+    큰 매뉴얼은 CPU 임베딩에 몇 분 걸리므로 업로드 응답과 분리한다. 화면은 status 가 processing 인 동안 목록을 다시 읽는다.
+    """
+    d = db.one("SELECT * FROM knowledge_docs WHERE id = ?", (doc_id,))
+    if not d:
+        return
+    try:
+        if d["kind"] == "image":
+            caption = (d["image_caption"] or "").strip()
+            if auto_caption or not caption:
+                try:
+                    gen = ai.describe_image(config.upload_dir() / d["stored_path"], company_id=d["company_id"])
+                    caption = f"{caption}\n{gen}".strip() if caption else gen
+                    db.update("knowledge_docs", doc_id, {"image_caption": caption})
+                except ai.AIError as e:
+                    audit.log("knowledge.caption", user=u, target=f"doc:{doc_id}", result="fail", detail=str(e))
+        n = rag.ingest(doc_id)
+    except Exception as e:  # noqa: BLE001
+        if not db.one("SELECT id FROM knowledge_docs WHERE id = ?", (doc_id,)):
+            audit.log("knowledge.upload", user=u, target=f"doc:{doc_id}", result="fail",
+                      detail="처리 중에 삭제되어 중단")
+            return
+        db.update("knowledge_docs", doc_id, {"status": "error", "error": str(e)[:300]})
+        audit.log("knowledge.upload", user=u, target=f"doc:{doc_id}", result="fail", detail=str(e),
+                  latency_ms=int((time.perf_counter() - t0) * 1000))
+        return
+    audit.log("knowledge.upload", user=u, target=f"doc:{doc_id}", detail=f"{d['kind']}, 청크 {n}개",
+              latency_ms=int((time.perf_counter() - t0) * 1000))
+
+
 @router.post("/knowledge")
-async def upload_doc(file: UploadFile | None = File(default=None), title: str = Form(""),
+async def upload_doc(background: BackgroundTasks, file: UploadFile | None = File(default=None), title: str = Form(""),
                      text: str = Form(""), image_caption: str = Form(""), tags: str = Form(""),
                      auto_caption: bool = Form(False), u: dict = Depends(manager)):
-    """파일(.txt .md .pdf 이미지) 또는 직접 입력한 텍스트를 지식으로 등록."""
+    """파일(.txt .md .pdf 이미지) 또는 직접 입력한 텍스트를 지식으로 등록.
+
+    파일 저장과 문서 행 생성까지만 하고 바로 응답한다(status = processing). 청크·임베딩은 _ingest_job 이 이어서 처리.
+    """
     c = my_company(u)
     cfg = config.get()["upload"]
     t0 = time.perf_counter()
@@ -112,24 +147,11 @@ async def upload_doc(file: UploadFile | None = File(default=None), title: str = 
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
     caption = image_caption.strip()
-    if kind == "image" and (auto_caption or not caption):
-        try:
-            gen = ai.describe_image(path, company_id=c["id"])
-            caption = f"{caption}\n{gen}".strip() if caption else gen
-        except ai.AIError as e:
-            audit.log("knowledge.caption", user=u, result="fail", detail=str(e))
     doc_id = db.insert("knowledge_docs", {
         "company_id": c["id"], "title": title.strip() or (name or "직접 입력 지식"), "kind": kind,
         "filename": name, "stored_path": rel, "image_caption": caption if kind == "image" else None,
-        "tags": tags.strip(), "status": "ready", "created_at": db.now()})
-    try:
-        n = rag.ingest(doc_id)
-    except Exception as e:  # noqa: BLE001
-        db.update("knowledge_docs", doc_id, {"status": "error", "error": str(e)[:300]})
-        audit.log("knowledge.upload", user=u, target=f"doc:{doc_id}", result="fail", detail=str(e))
-        raise HTTPException(400, f"지식 등록 실패: {e}") from e
-    audit.log("knowledge.upload", user=u, target=f"doc:{doc_id}", detail=f"{kind}, 청크 {n}개",
-              latency_ms=int((time.perf_counter() - t0) * 1000))
+        "tags": tags.strip(), "status": "processing", "chunk_count": 0, "created_at": db.now()})
+    background.add_task(_ingest_job, doc_id, u, auto_caption, t0)
     return db.one("SELECT * FROM knowledge_docs WHERE id = ?", (doc_id,))
 
 

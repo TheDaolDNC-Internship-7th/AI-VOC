@@ -40,13 +40,16 @@ embedding:
   mode: openai
   model: bge-m3
   dim: 1024                   # bge-m3 출력 차원 (pgvector vector(1024))
+  dim: 512                    # hash 모드 차원
+  batch_size: 32              # openai 모드: 한 번에 보내는 청크 수. CPU bge-m3 는 32개에 약 20초 → ai.timeout_s(120) 안에 끝나게
 
 rag:
   chunk_chars: 1400           # 의미 단위 중심, 대략 300~600 토큰
   chunk_overlap: 140
   top_k: 3
+  neighbor_window: 1          # 검색된 청크의 앞뒤 몇 개를 LLM 근거에 붙일지 (0 = 끔). 항목이 청크 경계에서 잘려도 내용을 함께 전달
   vector_weight: 0.5          # 하이브리드 검색: 벡터(의미) 비중. 나머지는 키워드(글자 n-gram·코드) 비중
-  min_score: 0.2              # 이 점수 미만이면 '관련 매뉴얼 없음' 으로 처리
+  min_score: 0.25             # 이 점수 미만이면 '관련 매뉴얼 없음' 으로 처리. evals/run_rag.py 결과로 정함 (bge-m3 기준)
 
 booking:
   days_ahead: 7               # 예약 가능한 날짜 범위

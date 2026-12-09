@@ -2,6 +2,15 @@
 
 날짜 단위로 기록한다. (2026-12-08 오후부터 커밋 버전 번호를 쓰지 않음 — 이전 항목의 vX.XX는 당시 커밋 표기)
 
+## 2026-12-09 — 청킹 개선·앞뒤 청크 붙이기·검색 평가 세트 (`feat/chunking`)
+- `rag.chunk_text()`: 글자 수로 자르던 방식 → 문장 단위로 500자까지 묶음. 겹침(80자)도 문장 단위. 마크다운 제목 경계는 그대로
+- 검색 결과에 같은 문서의 앞뒤 청크(`rag.neighbor_window: 1`)를 붙여 LLM에 전달 (`expand()`, `join_chunks()`). `agent.py`는 `context`를 근거로 사용
+- `backend/evals/`: 평가용 보일러 매뉴얼 + 질문 45개 + `run_rag.py` (임시 DB `voc_eval`을 만들고 끝나면 지움)
+- 평가 (bge-m3): 답 있는 36개 모두 상위 3 안 또는 앞뒤 청크에 정답. 앞뒤 붙이기로 경계에 걸친 질문 1개 추가 해결 (35 → 36)
+- `rag.min_score` 0.2 → 0.25 (45개 중 40 → 41). 같은 업종인데 매뉴얼에 없는 질문(보일러 교체 비용 등)은 점수로 못 거름 → LLM 프롬프트가 처리
+- pytest 도입 (`uv add --dev pytest`), `backend/tests/test_chunking.py` 6개
+- 상세: `report/2026-12-09-chunking-eval.md`
+
 ## 2026-12-08 (저녁) — DB 연결 안정화·스키마 통일·SQLite 제거 (`dev_lsh`)
 - `backend/app/db.py`: 전역 연결 1개 → `psycopg_pool` 연결 풀(1~10). 호출마다 연결을 빌리고 성공 commit / 예외 rollback → SQL 오류 후 전체 실패 문제 해결. `init()`/`close()` 추가, DB 미기동 시 안내 메시지
 - 스키마 통일: `infra/postgres/init/02-ai-voc-schema.sql` → `backend/app/schema.sql`로 옮기고 `db.py`의 `SCHEMA` 문자열 삭제. init SQL은 확장(01)만
