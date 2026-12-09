@@ -2,7 +2,10 @@ import type { Message } from '../../api/types'
 import { Badge } from '../../components/ui'
 import { hhmm } from '../../lib/format'
 
-export default function MessageList({ messages, companyName }: { messages: Message[]; companyName: string }) {
+// audience: customer = 고객 화면(도구 배지·소요 시간·검색 점수 숨김), company = 업체 상담 현황(전부 표시).
+// 화면에서만 숨긴다 — API 응답(trace·sources.score)은 그대로다.
+export default function MessageList({ messages, companyName, audience = 'customer' }: { messages: Message[]; companyName: string; audience?: 'customer' | 'company' }) {
+  const showDebug = audience === 'company'
   return (
     <>
       {messages.map((m) => m.role === 'user' ? (
@@ -17,7 +20,7 @@ export default function MessageList({ messages, companyName }: { messages: Messa
         <div className="msg" key={m.id}>
           <span className="avatar">{companyName[0]}</span>
           <div>
-            {m.trace.length > 0 && (
+            {showDebug && m.trace.length > 0 && (
               <div className="trace" title="에이전트가 이 답변을 위해 호출한 도구">
                 {m.trace.map((t, i) => (
                   <Badge key={i} tone={t.ok ? 'blue' : 'err'}>🔧 {t.label}{t.ms ? ` · ${t.ms}ms` : ''}</Badge>
@@ -33,7 +36,7 @@ export default function MessageList({ messages, companyName }: { messages: Messa
                   {m.sources.map((s, i) => (
                     <div className="src" key={i}>
                       {s.image_url && <a href={s.image_url} target="_blank" rel="noreferrer"><img src={s.image_url} alt={s.doc_title} /></a>}
-                      <div><b>{s.doc_title}</b>{s.section ? ` › ${s.section}` : ''}{s.page ? ` (p.${s.page})` : ''} <span className="muted">· 점수 {s.score}</span><br />{s.excerpt}</div>
+                      <div><b>{s.doc_title}</b>{s.section ? ` › ${s.section}` : ''}{s.page ? ` (p.${s.page})` : ''}{showDebug && <span className="muted"> · 점수 {s.score}</span>}<br />{s.excerpt}</div>
                     </div>
                   ))}
                 </details>

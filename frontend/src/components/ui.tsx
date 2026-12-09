@@ -20,6 +20,18 @@ export function Seg<T extends string | number>({ items, value, onChange }: { ite
   )
 }
 
+// 선 아이콘 (이모지는 글꼴마다 크기가 달라 버튼 아이콘에는 SVG 를 쓴다). 색은 부모 글자색을 따른다.
+const ICON_PATHS = {
+  edit: 'M12 20h9 M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z',
+  trash: 'M3 6h18 M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2 M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6 M10 11v6 M14 11v6',
+}
+export function Icon({ name, size = 16 }: { name: keyof typeof ICON_PATHS; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={ICON_PATHS[name]} /></svg>
+  )
+}
+
 export function Badge({ tone, children }: { tone?: string; children: ReactNode }) {
   return <span className={`badge ${tone ?? ''}`}>{children}</span>
 }

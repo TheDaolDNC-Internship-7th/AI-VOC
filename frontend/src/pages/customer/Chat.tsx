@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import type { Message } from '../../api/types'
-import { Badge, PageHead, useToast } from '../../components/ui'
-import { TOOL_LABEL } from '../../lib/format'
+import { Badge, Icon, PageHead, useToast } from '../../components/ui'
 import { go } from '../../lib/router'
 import MessageList from './MessageList'
 
@@ -16,6 +15,8 @@ const EXAMPLES: Record<string, string[]> = {
   '통신': ['공유기에 빨간불이 들어와요', '와이파이 비밀번호 바꾸는 법', '약정 중 해지하면 위약금 있나요?'],
 }
 const BOOKING_EXAMPLES = ['예약 가능한 시간 알려주세요', '내일 오후 3시 예약해 주세요', '내 예약 확인']
+// 고객에게 보여 줄 도구 안내. 매뉴얼 검색은 기본 기능이라 표시하지 않는다.
+const CUSTOMER_TOOL: Record<string, string> = { analyze_image: '📷 사진 상담 가능', booking: '📅 예약 가능' }
 
 export default function Chat({ convId }: { convId: number | null }) {
   const [list, setList] = useState<ConvItem[]>([])
@@ -23,6 +24,8 @@ export default function Chat({ convId }: { convId: number | null }) {
   const [text, setText] = useState('')
   const [image, setImage] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
+  const [editId, setEditId] = useState<number | null>(null)
+  const [editTitle, setEditTitle] = useState('')
   const bodyRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const toast = useToast()
@@ -56,7 +59,19 @@ export default function Chat({ convId }: { convId: number | null }) {
     if (!confirm('이 상담 내역을 삭제할까요?')) return
     await api.del(`/api/customer/conversations/${id}`)
     const r = await api.get<ConvItem[]>('/api/customer/conversations'); setList(r)
-    go(r.length ? `/customer/chat/${r[0].id}` : '/customer/chat')
+    if (id === convId) go(r.length ? `/customer/chat/${r[0].id}` : '/customer/chat')
+  }
+
+  const startEdit = (c: ConvItem) => { setEditId(c.id); setEditTitle(c.title) }
+  const saveEdit = async () => {
+    const id = editId, t = editTitle.trim()
+    setEditId(null)
+    if (id == null || !t || t === list.find((c) => c.id === id)?.title) return
+    try {
+      await api.patch(`/api/customer/conversations/${id}`, { title: t })
+      setList((l) => l.map((c) => (c.id === id ? { ...c, title: t } : c)))
+      setConv((v) => (v && v.id === id ? { ...v, title: t } : v))
+    } catch (e) { toast((e as Error).message, true) }
   }
 
   const canImage = conv?.company.tools.includes('analyze_image')
@@ -70,7 +85,23 @@ export default function Chat({ convId }: { convId: number | null }) {
             {list.map((c) => (
               <div key={c.id} className={`conv-item ${c.id === convId ? 'on' : ''}`} onClick={() => go(`/customer/chat/${c.id}`)}>
                 <div className="row"><span className="co">{c.company_name}</span><span className="spacer" /><span className="small muted">{c.updated_at.slice(5, 16)}</span></div>
-                <div className="ti">{c.title}</div>
+                {editId === c.id ? (
+                  <input className="input ti-edit" autoFocus value={editTitle} maxLength={50}
+                    onClick={(e) => e.stopPropagation()} onChange={(e) => setEditTitle(e.target.value)} onBlur={saveEdit}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing) return
+                      if (e.key === 'Enter') saveEdit()
+                      else if (e.key === 'Escape') setEditId(null)
+                    }} />
+                ) : (
+                  <div className="row ti-row">
+                    <div className="ti">{c.title}</div>
+                    <span className="conv-actions">
+                      <button className="icon-btn" title="제목 변경" aria-label="제목 변경" onClick={(e) => { e.stopPropagation(); startEdit(c) }}><Icon name="edit" /></button>
+                      <button className="icon-btn danger" title="삭제" aria-label="삭제" onClick={(e) => { e.stopPropagation(); remove(c.id) }}><Icon name="trash" /></button>
+                    </span>
+                  </div>
+                )}
                 <div className="la">{c.last_message}</div>
               </div>
             ))}
@@ -81,11 +112,9 @@ export default function Chat({ convId }: { convId: number | null }) {
           {conv ? <>
             <div className="chat-head">
               <span className="avatar">{conv.company.name[0]}</span>
-              <div><b>{conv.company.name}</b> <Badge tone="blue">{conv.company.category}</Badge><div className="small muted">AI 상담원 · 전화 {conv.company.phone}</div></div>
+              <div><b>{conv.company.name}</b> <Badge tone="blue">{conv.company.category}</Badge><div className="small muted">AI 상담원</div></div>
               <span className="spacer" />
-              <span className="small muted">사용 도구</span>
-              {conv.company.tools.map((t) => <Badge key={t} tone="outline">{TOOL_LABEL[t] ?? t}</Badge>)}
-              <button className="btn sm danger" onClick={() => remove(conv.id)}>삭제</button>
+              {conv.company.tools.filter((t) => CUSTOMER_TOOL[t]).map((t) => <Badge key={t} tone="outline">{CUSTOMER_TOOL[t]}</Badge>)}
             </div>
             <div className="chat-body" ref={bodyRef}>
               <MessageList messages={conv.messages} companyName={conv.company.name} />
