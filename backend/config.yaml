@@ -33,7 +33,7 @@ ai:
 embedding:
   # hash   = 글자 n-gram 해시 벡터 (모델 불필요, 성능 낮음 — 프로토타입용)
   # openai = OpenAI 호환 /v1/embeddings (예: ollama pull bge-m3)
-  mode: hash
+  mode: openai
   model: bge-m3
   dim: 512                    # hash 모드 차원
 
