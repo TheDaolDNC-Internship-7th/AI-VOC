@@ -2,6 +2,35 @@
 
 날짜 단위로 기록한다. (2026-12-08 오후부터 커밋 버전 번호를 쓰지 않음 — 이전 항목의 vX.XX는 당시 커밋 표기)
 
+## 2026-12-09 (밤) — PDF 일부 페이지가 깨진 글자로 등록되던 문제 수정 (`dev_lsh`)
+- 증상: 나비엔 스마트톡 설명서 PDF에서 p.3~6 등 13쪽이 OCR 없이 깨진 글자 그대로 청크가 됨. p.7 등은 정상.
+- 원인 1: macOS가 한글 파일명을 NFD로 보내 제목의 `[가-힣]` 판별이 실패 → `expect_korean=False` → 약한 판별 규칙만 적용.
+- 원인 2: 깨진 글자에 옛한글 자모(U+1100~11FF)가 섞여 있으면 "한글 2자 이상"으로 보고 OCR을 건너뜀. 자모가 0~1개인 쪽만 OCR → 쪽마다 결과가 달랐다.
+- 수정: 업로드 파일명·제목 NFC 정규화(`routers/company.py`), `_looks_broken`은 완성형 음절만 한글로 세고 엉뚱한 문자권 검사를 언어와 무관하게 적용(`extractors/pdf.py`). 회귀 테스트 `tests/test_pdf_broken.py`.
+- 확인: 24쪽 모두 OCR로 정상 추출, 로컬 DB의 문서 17 재색인(51청크). pytest 8개 통과.
+- 상세: `report/2026-12-09-pdf-broken-text.md`
+
+## 2026-12-09 (저녁) — 스캔본 지원 확정, OCR 줄 누락 수정, README 정리 (`dev_lsh`)
+- 결정: 스캔본 매뉴얼 지원은 필수
+- RapidOCR 사용 확인: 첫 OCR 때 모델(검출 4.6MB + 한국어 인식 12.9MB)을 `.venv`로 받아 onnxruntime으로 실행. Ollama 모델이 아니라 `ollama list`에는 안 나옴
+- 평가용 보일러 매뉴얼을 200dpi 스캔 PDF(3쪽)로 만들어 시험: 원문 유사도 0.82, 50줄 중 11줄 누락 → 원인은 글자 방향 분류기(cls)의 오판
+  - `extractors/ocr.py`: `Global.use_cls: False` → 유사도 0.995, 평가 정답 문구 14/22 → 20/22. 해상도(180~300dpi)·점수 기준·검출 크기 조정은 효과 없음
+  - 스캔 PDF로 검색 평가: 39/45 (텍스트본 41/45). 틀린 2개는 글자 오인식(꽂→꽃, 밸→벨)
+- README: 산출물 링크(`deliverables/`), 임베딩 기본값(bge-m3) 안내, LibreOffice 설치, 매뉴얼 형식·OCR 모델 다운로드, 테스트·검색 평가 명령
+- 지식 등록 화면 안내 문구를 스캔본 지원으로 수정
+- 중복 ERD pptx(`deliverables/200_분석설계/230_화면정의/`, 260_ERD와 같은 파일) 삭제
+- 상세: `report/2026-12-09-scan-ocr.md`
+
+## 2026-12-09 (오후) — dev 병합 현황 정리, 병합 충돌 코드 해결
+- `dev`에 PR #3(`dev_kims` 백그라운드 등록·임베딩 묶음 요청), #4(`feat/chunking`), #5(`jh` PDF 추출·OCR·HWP·pgvector) 병합
+- `dev ← jh` 충돌을 "둘 다 허용"으로 합쳐 생긴 중복 정리 (사용자 커밋 `8ec6bb9`, `176d11b`)
+  - `rag.py`: `chunk_text`는 문장 단위 버전 하나로(전각 ！？ 추가), 검색은 pgvector 후보 검색(`score_chunks`) + 앞뒤 청크 붙이기(`expand`)
+  - `config.yaml`: `embedding.dim` 1024 하나로. `uv.lock`: `jh` lock 기준으로 다시 생성
+  - 확인: pytest 6개 통과, 검색 평가 41/45 (`min_score` 0.25 유지)
+- 작업 브랜치 `dev_lsh`를 `dev`(`176d11b`)에서 새로 생성
+- 문서: ARCHITECTURE 현재 코드·ERD 차이·병합 후 문제 표, DEV_PLAN Phase 1 상태, 산출물 경로 `docs/refs/` → `deliverables/200_분석설계/` (ARCHITECTURE·DEV_PLAN·PRD)
+- 상세: `report/2026-12-09-status-after-merge.md`
+
 ## 2026-12-09 — 청킹 개선·앞뒤 청크 붙이기·검색 평가 세트 (`feat/chunking`)
 - `rag.chunk_text()`: 글자 수로 자르던 방식 → 문장 단위로 500자까지 묶음. 겹침(80자)도 문장 단위. 마크다운 제목 경계는 그대로
 - 검색 결과에 같은 문서의 앞뒤 청크(`rag.neighbor_window: 1`)를 붙여 LLM에 전달 (`expand()`, `join_chunks()`). `agent.py`는 `context`를 근거로 사용

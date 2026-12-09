@@ -15,39 +15,42 @@
 | 답변 스트리밍 | 넣는다 (SSE) — 우선순위 낮음 | 2026-12-08 |
 | 관리자 "사용 모델 현황" | 화면 정의서 SCR-02 현재 상태(사용량 그래프 + 사용 중 모델 목록) 유지 | 2026-12-08 |
 | 브랜치 | `dev` 기본 개발, `main` 배포. 작업 브랜치는 `dev`에서 따서 `dev`로 병합 | 2026-12-08 |
-| 기준 문서 | `docs/refs/` 요구사항 정의서 210(FR/NFR/IF 번호), 화면 정의서 230(SCR/MSG 번호), **물리 ERD 260**(테이블·컬럼·인덱스) | 각 v0.1 |
+| 기준 문서 | `deliverables/200_분석설계/` 요구사항 정의서 210(FR/NFR/IF 번호), 화면 정의서 230(SCR/MSG 번호), **물리 ERD 260**(테이블·컬럼·인덱스) | 각 v0.1 |
 | 커밋 규칙 | 기능 단위, Conventional Commits `type(scope): 요약`, 버전 번호 없음 | 2026-12-08 |
 
-### 현재 코드 (2026-12-09 · 1차 구현 + DB 안정화 + 청킹·검색 평가 `feat/chunking`)
+### 현재 코드 (2026-12-09 · `dev` `176d11b` — PR #3 백그라운드 등록, #4 청킹·평가, #5 PDF 추출·pgvector 병합 후)
 | 항목 | 내용 |
 |---|---|
 | 프론트엔드 | React 19 + TypeScript + Vite (`frontend/`, 포트 3000, `/api` → 8000 프록시). 화면 10개(SCR-01~10) 동작. 차트는 SVG |
 | 백엔드 | FastAPI + uvicorn (`backend/`, 포트 8000). API 26개 (IF-01~27 대응), 동기 방식, SQL 직접 작성 |
 | DB 연결 | **PostgreSQL** (psycopg 3 + `psycopg_pool` 연결 풀, 1~10개). `backend/app/db.py` — 함수 호출마다 연결을 빌려 쓰고 성공이면 commit, 예외면 rollback. `?` → `%s` 변환으로 프로토타입 SQL 재사용 |
-| 스키마 | 테이블 9개. **정의는 `backend/app/schema.sql` 한 곳**. 백엔드 시작 때 `db.init()`이 실행(`IF NOT EXISTS`, 여러 번 실행해도 안전). Docker init(`infra/postgres/init/`)은 확장(vector, pg_trgm) 설치만 담당. 마이그레이션 도구 없음(컬럼 변경은 DB 초기화 필요) |
-| 시드 | 빈 DB면 데모 업체·사용자·매뉴얼·30일 사용량 생성. SQLite 관련 코드·설정은 모두 제거 |
+| 스키마 | 테이블 9개. **정의는 `backend/app/schema.sql` 한 곳**. 백엔드 시작 때 `db.init()`이 실행(`IF NOT EXISTS`, 여러 번 실행해도 안전). 확장(vector, pg_trgm)도 이 파일이 설치해 기존 볼륨에도 적용. `knowledge_chunks`에 `chunk_type`(text/table/image)·`embedding_vector vector(1024)`를 `ADD COLUMN IF NOT EXISTS`로 추가하고, `meta`가 TEXT면 시작 때 JSONB로 바꾼다. 옛 `embedding TEXT` 컬럼은 남아 있지만 쓰지 않음. 마이그레이션 도구 없음 |
+| 시드 | 데모 업체·사용자·매뉴얼·30일 사용량 생성. 기존 DB에도 빠진 항목만 채우고, 벡터가 없는 데모 문서는 다시 색인. 사용량이 이미 있으면 샘플을 만들지 않음 |
 | DB 접속 정보 | `config.database_url()`: 환경변수 `DATABASE_URL` → 루트 `.env`의 `DATABASE_URL` → `POSTGRES_*`로 조합. `postgresql+psycopg://` 형식도 받음. DB가 안 떠 있으면 시작 때 안내 메시지와 함께 실패 |
 | AI | `config.yaml` `ai.mode: openai`(**기본 = Ollama**, `qwen3.5:4b`) / `fake`(모델 없이 확인용). `chat_model` 하나가 판단+답변 — 역할 분리 전 |
-| 임베딩·검색 | `embedding.mode: openai`(기본 = Ollama `bge-m3`, 1024차원) / `hash`(모델 없이 확인용). 임베딩은 TEXT(JSON)로 저장, 검색은 파이썬에서 0.5 × 코사인 + 0.5 × 키워드(글자 2-gram·영숫자 코드) — **pgvector 미사용** |
-| 청킹 | 문장 단위로 500자까지 묶음(문장을 자르지 않음, 500자 넘는 한 문장만 강제 분할). 겹침 80자도 문장 단위. 마크다운 제목은 청크 경계 (`feat/chunking`) |
+| 임베딩 | `embedding.mode: openai`(기본 = Ollama `bge-m3`, 1024차원) / `hash`(모델 없이 확인용, 같은 1024차원). `batch_size`(32)개씩 나눠 요청. 차원이 `embedding.dim`과 다르면 등록 실패. 기존 문서 재색인: `cd backend && uv run python -m app.reindex` |
+| 검색 | **pgvector** 코사인 거리로 같은 업체·`ready` 문서의 후보 `max(top_k×5, 20)`개를 SQL에서 뽑고, 파이썬에서 0.5 × 코사인 + 0.5 × 키워드(글자 2-gram·영숫자 코드)로 다시 정렬. 벡터 인덱스(HNSW)·`pg_trgm` 키워드 검색은 아직 없음 |
+| 지식 추출 (`services/extractors/`) | TXT·MD: UTF-8/CP949/EUC-KR 순으로 읽음. **PDF: PyMuPDF** — 글자 크기로 제목을 `##`로 표시, 표는 `열: 값` 형식의 표 청크, 100×80px 이상 그림은 잘라 저장하고 비전 모델 설명을 붙여 이미지 청크. 텍스트가 없거나 깨진 페이지만 **RapidOCR**(PP-OCRv5 한국어, CPU, 한 쪽 1~2초)로 OCR — **스캔본 지원은 필수 요구** (2026-12-09 확정). 글자 방향 분류기는 끔. OCR 모델(약 18MB)은 첫 OCR 때 `.venv`로 자동 다운로드 (`config.yaml` `pdf_ocr`). **HWP·HWPX**: LibreOffice로 PDF 변환 후 같은 처리. 이미지: 업체가 쓴 설명·태그(+자동 설명) 한 청크 |
+| 지식 등록 처리 | 업로드는 파일 저장·문서 행 생성 후 바로 응답(`status: processing`), 추출·청킹·임베딩은 FastAPI BackgroundTasks. 끝나면 `ready`/`error`. 화면은 처리 중 문서가 있으면 3초마다 목록을 다시 읽음. 서버 재시작으로 중단된 문서는 시작 때 `error`로 표시. 이미지 청크는 화면에서 메모·태그를 고치면 다시 임베딩 |
+| 청킹 | 문장 단위로 `chunk_chars`(1400자)까지 묶음(문장을 자르지 않음, 넘는 한 문장만 강제 분할). 겹침 `chunk_overlap`(140자)도 문장 단위. 마크다운 제목은 청크 경계. 청크 앞에 `문서 제목 (p.쪽) > 소제목` 줄을 붙여 임베딩 |
 | 근거 확장 | 상위 `top_k`(3)개 중 `min_score`(0.25) 이상인 청크마다 같은 문서의 앞뒤 `neighbor_window`(1)개 청크를 붙여 LLM에 전달. 겹치는 범위는 한 덩어리로 합치고 반복되는 제목·겹침 문장은 지움 |
-| 검색 평가 | `backend/evals/` — 질문 45개(답 있음 36 · 답 없음 9)로 정답 청크 순위와 `min_score`별 정답 수를 측정. 실행: `cd backend && uv run python -m evals.run_rag` (상세 `backend/evals/README.md`) |
+| 검색 평가 | `backend/evals/` — 질문 45개(답 있음 36 · 답 없음 9)로 정답 청크 순위와 `min_score`별 정답 수를 측정. 병합 후(pgvector, 1400자): 정답 청크 1등 33개·상위 3 안 36개, `min_score` 0.25에서 41/45. pytest 6개(`backend/tests/`). 실행: `cd backend && uv run python -m evals.run_rag` (상세 `backend/evals/README.md`) |
 | 상세 | `docs/PROTOTYPE.md` (프로토타입 설계 메모) |
 
 ### ERD(260) 대비 구현 차이
-1차 구현은 "PostgreSQL 연결 교체"까지다. 테이블·컬럼 이름은 ERD와 같지만, 타입·제약·인덱스는 아직 프로토타입 그대로다.
+테이블 이름은 ERD와 같지만, 타입·제약·인덱스는 대부분 아직 프로토타입 그대로다. (2026-12-09 기준)
 
 | 구분 | ERD 260 | 현재 구현 |
 |---|---|---|
-| 타입 | `TIMESTAMPTZ`, `TIME`, `JSONB`, `TEXT[]`, `SMALLINT[]`, `BOOLEAN`, `VARCHAR(n)` | 모두 `TEXT`/`INTEGER` (일시는 문자열, JSON은 문자열, `ok`는 0/1) |
-| 임베딩 | `knowledge_chunks.embedding VECTOR(1024)` + `embedding_model`, HNSW(코사인) | `embedding TEXT`(JSON), `embedding_model` 없음, 벡터 인덱스 없음 |
+| 타입 | `TIMESTAMPTZ`, `TIME`, `JSONB`, `TEXT[]`, `SMALLINT[]`, `BOOLEAN`, `VARCHAR(n)` | `knowledge_chunks.meta`만 JSONB. 나머지는 `TEXT`/`INTEGER` (일시는 문자열, JSON은 문자열, `ok`는 0/1) |
+| 임베딩 | `knowledge_chunks.embedding VECTOR(1024)` + `embedding_model`, HNSW(코사인) | `embedding_vector vector(1024)` (이름이 다름, 옛 `embedding TEXT`도 남음), `embedding_model` 없음, HNSW 없음 |
 | 키워드 검색 | `companies.name`·`knowledge_chunks.text`에 `pg_trgm` GIN 인덱스 | 없음 (파이썬 계산) |
 | 인증 컬럼 | `users.email` UNIQUE, `users.password_hash` | 둘 다 없음 (데모 계정 선택) |
 | 모델 사용량 | `model_usage.role`(agent/answer/vision/embedding) + `server` | `kind`(chat/vision/embedding), `server` 없음 |
 | 제약 | CHECK(상태·역할 값, `close_time > open_time` 등), `UNIQUE(doc_id, seq)` | 없음 |
 | 관계 | `bookings.conversation_id` → SET NULL FK, `knowledge_chunks.company_id` FK, RESTRICT 규칙 | 두 FK 없음, 나머지는 기본(NO ACTION)·CASCADE |
 | 기타 | `companies.updated_at`, `knowledge_docs.status` 기본 `processing` | `updated_at` 없음, 기본 `ready` |
-| ERD에 없는 컬럼 | — | `knowledge_docs.stored_path`(업로드 파일 경로, 필요함 → ERD에 추가 필요) |
+| ERD에 없는 컬럼 | — | `knowledge_docs.stored_path`(업로드 파일 경로), `knowledge_chunks.chunk_type`(text/table/image) — 둘 다 필요함 → ERD에 추가 필요 |
 
 ### 1차 구현에서 확인된 문제 (2026-12-08 점검 → `dev_lsh`에서 처리)
 | 문제 | 처리 |
@@ -60,13 +63,27 @@
 | 동시 처리 (연결 1개 + 락) | ✅ 연결 풀(최대 10개) |
 | 마이그레이션 도구 없음 | 남음 → DEV_PLAN Phase 1-4 (ERD 반영 때 함께) |
 
+### 2026-12-09 병합 후 확인된 문제
+| 문제 | 상태 |
+|---|---|
+| `dev ← jh` 충돌을 "둘 다 허용"으로 합쳐 `rag.py`에 `chunk_text`·`search`가 두 벌, `config.yaml`에 `embedding.dim`이 두 번(1024/512), `uv.lock` 문법 깨짐 → 매뉴얼 검색 시 오류, `uv sync` 실패 | ✅ `8ec6bb9`, `176d11b`에서 정리 |
+| 스캔 PDF 안내가 코드와 다름: README·지식 등록 화면은 "스캔본 지원 안 함"인데, 코드는 텍스트가 없거나 깨진 페이지를 OCR함 | ✅ 스캔본 지원으로 확정, README·화면 문구 수정 |
+| OCR이 줄을 통째로 빠뜨림: RapidOCR 글자 방향 분류기가 정상 가로줄을 뒤집힌 글자로 판단 → 엉터리 인식 → 점수 미달로 버려짐. 평가용 스캔 매뉴얼 원문 유사도 0.82, 50줄 중 11줄 누락 | ✅ 방향 분류기 끔 → 유사도 0.995. 대신 거꾸로 스캔된 페이지는 못 읽음 (남음) |
+| OCR 글자 오인식 (밸브→벨브, 꽂으면→꽃으면) | 남음 — 검색은 대부분 됨(스캔본 평가 39/45, 텍스트본 41/45). 사전 보정·더 큰 모델은 실제 매뉴얼로 판단 |
+| 산출물이 `docs/refs/` → `deliverables/`로 옮겨졌는데 README·PRD 링크가 옛 경로. ERD pptx가 `230_화면정의/`에도 한 부 더 있음 | ✅ 경로 수정, 중복 pptx(같은 파일) 삭제 |
+| 벡터 인덱스(HNSW) 없음: 업체 문서가 많아지면 매 검색이 전체 순차 비교 | 남음 → Phase 1-5 |
+| PDF 안의 그림마다 등록 중에 비전 모델 호출 → CPU에서 그림이 많은 PDF는 등록이 오래 걸림. 실패하면 설명 없이 등록 | 남음 — 실제 매뉴얼로 시간 측정 필요 |
+| macOS에서 올린 한글 파일명은 NFD(자모 분리형)로 저장 → PDF 한국어 판별 실패. 깨진 글자 속 옛한글 자모를 한글로 세어 일부 페이지가 OCR 없이 깨진 채 등록됨 (나비엔 스마트톡 설명서 13/24쪽) | ✅ 업로드 때 NFC로 맞춤, 깨짐 판별을 제목과 무관하게 바꿈 |
+| PyMuPDF는 AGPL 라이선스 | 남음 — 팀 확인 필요 |
+| 매뉴얼에 없는 같은 업종 질문은 검색 점수로 못 거름 (평가 세트) | 남음 — LLM 프롬프트 규칙으로 처리, 대화로 확인 필요 |
+
 ### 제안 (팀 확인 후 확정)
 | 항목 | 제안 |
 |---|---|
 | ORM·마이그레이션 | SQLAlchemy 2.0 + Alembic, 드라이버 psycopg 3, `pgvector` 파이썬 패키지 |
 | 비동기 | 모델 호출이 길어서(CPU 15~40초) async 엔드포인트 + `httpx.AsyncClient` |
 | 키워드 검색 | `pg_trgm` (PostgreSQL 기본 전문 검색은 한국어 형태소 분석이 안 됨) |
-| 지식 등록 처리 | 1차: FastAPI BackgroundTasks + 문서 상태(처리 중/완료/오류). 부하가 커지면 작업 큐 |
+| 지식 등록 처리 | ✅ 1차 적용: FastAPI BackgroundTasks + 문서 상태(처리 중/완료/오류). 부하가 커지면 작업 큐 |
 | 프론트 라우팅·데이터 | react-router, TanStack Query |
 | API 타입 공유 | FastAPI OpenAPI → `openapi-typescript`로 TS 타입 생성 |
 | 인증 | 비밀번호 + JWT (NFR-05) |
