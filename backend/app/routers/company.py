@@ -205,9 +205,7 @@ def delete_doc(doc_id: int, u: dict = Depends(manager)):
     d = db.one("SELECT * FROM knowledge_docs WHERE id = ? AND company_id = ?", (doc_id, c["id"]))
     if not d:
         raise HTTPException(404, "문서 없음")
-    db.run("DELETE FROM knowledge_docs WHERE id = ?", (doc_id,))
-    if d["stored_path"]:
-        (config.upload_dir() / d["stored_path"]).unlink(missing_ok=True)
+    rag.delete_document(d)
     audit.log("knowledge.delete", user=u, target=f"doc:{doc_id} {d['title']}")
     return {"ok": True}
 
