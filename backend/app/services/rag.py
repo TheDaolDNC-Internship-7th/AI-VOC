@@ -61,6 +61,16 @@ def _pdf_pages(path: Path) -> list[str]:
     return [(p.extract_text() or "") for p in PdfReader(str(path)).pages]
 
 
+def fail_interrupted() -> int:
+    """서버 시작 때 호출. 백그라운드 처리 중에 서버가 꺼져 processing 으로 남은 문서를 오류로 바꾼다."""
+    rows = db.all("SELECT id FROM knowledge_docs WHERE status = 'processing'")
+    for r in rows:
+        db.run("DELETE FROM knowledge_chunks WHERE doc_id = ?", (r["id"],))
+        db.update("knowledge_docs", r["id"], {"status": "error", "chunk_count": 0,
+                                              "error": "처리 중 서버가 다시 시작되어 중단됨 — 삭제 후 다시 등록하세요"})
+    return len(rows)
+
+
 def ingest(doc_id: int) -> int:
     """문서 하나를 청크·임베딩해 저장. 청크 수를 돌려준다."""
     doc = db.one("SELECT * FROM knowledge_docs WHERE id = ?", (doc_id,))

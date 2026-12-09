@@ -137,21 +137,29 @@ def embed(texts: list[str], *, company_id: int | None = None) -> list[list[float
                     tokens_in=sum(audit.approx_tokens(t) for t in texts),
                     latency_ms=int((time.perf_counter() - t0) * 1000))
         return out
+    # 큰 매뉴얼은 청크가 수백 개라 한 번에 보내면 CPU 에서 timeout_s 를 넘긴다 → batch_size 개씩 나눠 요청.
+    # 요청 하나가 모델 호출 1회이므로 사용량도 묶음마다 기록한다.
     c = cfg()
-    try:
-        r = httpx.post(f"{c['base_url'].rstrip('/')}/embeddings", json={"model": e["model"], "input": texts},
-                       headers={"Authorization": f"Bearer {c.get('api_key', '')}"}, timeout=c["timeout_s"])
-        r.raise_for_status()
-        data = r.json()["data"]
-        out = [_normalize(d["embedding"]) for d in sorted(data, key=lambda d: d["index"])]
-        audit.usage(e["model"], "embedding", company_id=company_id,
-                    tokens_in=sum(audit.approx_tokens(t) for t in texts),
-                    latency_ms=int((time.perf_counter() - t0) * 1000))
-        return out
-    except Exception as ex:  # noqa: BLE001
-        audit.usage(e["model"], "embedding", company_id=company_id, ok=False, error=str(ex)[:500],
-                    latency_ms=int((time.perf_counter() - t0) * 1000))
-        raise AIError(f"임베딩 실패 ({e['model']}): {ex}") from ex
+    size = max(1, int(e.get("batch_size", 32)))
+    batches = [texts[i:i + size] for i in range(0, len(texts), size)]
+    out: list[list[float]] = []
+    for n, batch in enumerate(batches, start=1):
+        t0 = time.perf_counter()
+        try:
+            r = httpx.post(f"{c['base_url'].rstrip('/')}/embeddings", json={"model": e["model"], "input": batch},
+                           headers={"Authorization": f"Bearer {c.get('api_key', '')}"}, timeout=c["timeout_s"])
+            r.raise_for_status()
+            data = r.json()["data"]
+            out += [_normalize(d["embedding"]) for d in sorted(data, key=lambda d: d["index"])]
+            audit.usage(e["model"], "embedding", company_id=company_id,
+                        tokens_in=sum(audit.approx_tokens(t) for t in batch),
+                        latency_ms=int((time.perf_counter() - t0) * 1000))
+        except Exception as ex:  # noqa: BLE001
+            audit.usage(e["model"], "embedding", company_id=company_id, ok=False, error=str(ex)[:500],
+                        latency_ms=int((time.perf_counter() - t0) * 1000))
+            where = f" — {n}/{len(batches)}번째 묶음" if len(batches) > 1 else ""
+            raise AIError(f"임베딩 실패 ({e['model']}{where}): {ex}") from ex
+    return out
 
 
 def _normalize(v: list[float]) -> list[float]:

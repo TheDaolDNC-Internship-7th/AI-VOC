@@ -14,8 +14,25 @@ export default function Knowledge() {
   const [viewing, setViewing] = useState<Doc | null>(null)
   const [editing, setEditing] = useState<Doc | null>(null)
   const toast = useToast()
-  const load = () => api.get<Doc[]>('/api/company/knowledge').then(setDocs)
+  const prev = useRef<Map<number, string>>(new Map())
+  const load = () => api.get<Doc[]>('/api/company/knowledge').then((rows) => {
+    // 처리 중이던 문서가 끝나면 알림 (등록은 백그라운드에서 진행된다)
+    for (const d of rows) {
+      if (prev.current.get(d.id) !== 'processing') continue
+      if (d.status === 'ready') toast(`'${d.title}' 등록을 마쳤습니다. (청크 ${d.chunk_count}개)`)
+      else if (d.status === 'error') toast(`'${d.title}' 등록 실패: ${d.error ?? '오류'}`, true)
+    }
+    prev.current = new Map(rows.map((d) => [d.id, d.status]))
+    setDocs(rows)
+  })
   useEffect(() => { load() }, [])
+  // 처리 중인 문서가 있는 동안 3초마다 다시 읽는다
+  const processing = docs.some((d) => d.status === 'processing')
+  useEffect(() => {
+    if (!processing) return
+    const t = setInterval(load, 3000)
+    return () => clearInterval(t)
+  }, [processing])
 
   const remove = async (d: Doc) => {
     if (!confirm(`'${d.title}' 을(를) 삭제할까요? 검색 데이터도 함께 지워집니다.`)) return
@@ -43,9 +60,11 @@ export default function Knowledge() {
                     </div>
                   </td>
                   <td className="num">{d.chunk_count}</td><td className="nowrap">{ymd(d.created_at)}</td>
-                  <td>{d.status === 'ready' ? <Badge tone="ok">검색 가능</Badge> : <Badge tone="err">{d.error ?? '오류'}</Badge>}</td>
+                  <td>{d.status === 'ready' ? <Badge tone="ok">검색 가능</Badge>
+                    : d.status === 'processing' ? <Badge tone="warn">처리 중…</Badge>
+                    : <Badge tone="err">{d.error ?? '오류'}</Badge>}</td>
                   <td><div className="row" style={{ justifyContent: 'center' }}>
-                    <button className="btn sm" onClick={() => setViewing(d)}>청크 보기</button>
+                    <button className="btn sm" disabled={d.status === 'processing'} onClick={() => setViewing(d)}>청크 보기</button>
                     {d.kind === 'image' && <button className="btn sm" onClick={() => setEditing(d)}>설명 수정</button>}
                     <button className="btn sm danger" onClick={() => remove(d)}>삭제</button>
                   </div></td>
@@ -90,8 +109,8 @@ function Upload({ onDone }: { onDone: () => void }) {
     }
     setBusy(true)
     try {
-      const d = await api.post<{ chunk_count: number }>('/api/company/knowledge', fd)
-      toast(`등록했습니다. (청크 ${d.chunk_count}개)`)
+      await api.post<Doc>('/api/company/knowledge', fd)
+      toast('등록을 시작했습니다. 처리가 끝나면 상태가 \'검색 가능\'으로 바뀝니다.')
       setTitle(''); setText(''); setCaption(''); setTags(''); setFile(null); if (ref.current) ref.current.value = ''
       onDone()
     } catch (e) { toast((e as Error).message, true) } finally { setBusy(false) }
