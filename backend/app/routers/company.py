@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time
+import unicodedata
 import uuid
 from pathlib import Path
 
@@ -137,7 +138,8 @@ async def upload_doc(background: BackgroundTasks, file: UploadFile | None = File
         rel = f"kb/{c['id']}/{uuid.uuid4().hex[:10]}{ext}"
         kind = ("image" if ext in (".png", ".jpg", ".jpeg", ".webp")
                 else "pdf" if ext in (".pdf", ".hwp", ".hwpx") else "text")
-        name = file.filename
+        # macOS 는 한글 파일명을 자모 분리형(NFD)으로 보낸다. 완성형(NFC)으로 맞춰야 검색·한국어 판별이 된다.
+        name = unicodedata.normalize("NFC", file.filename)
     elif text.strip():
         data, ext, kind, name = text.encode("utf-8"), ".md", "text", None
         rel = f"kb/{c['id']}/{uuid.uuid4().hex[:10]}.md"
@@ -148,7 +150,7 @@ async def upload_doc(background: BackgroundTasks, file: UploadFile | None = File
     path.write_bytes(data)
     caption = image_caption.strip()
     doc_id = db.insert("knowledge_docs", {
-        "company_id": c["id"], "title": title.strip() or (name or "직접 입력 지식"), "kind": kind,
+        "company_id": c["id"], "title": unicodedata.normalize("NFC", title.strip()) or (name or "직접 입력 지식"), "kind": kind,
         "filename": name, "stored_path": rel, "image_caption": caption if kind == "image" else None,
         "tags": tags.strip(), "status": "processing", "chunk_count": 0, "created_at": db.now()})
     background.add_task(_ingest_job, doc_id, u, auto_caption, t0)
