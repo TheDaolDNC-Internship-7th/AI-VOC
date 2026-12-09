@@ -15,16 +15,47 @@
 | 답변 스트리밍 | 넣는다 (SSE) — 우선순위 낮음 | 2026-12-08 |
 | 관리자 "사용 모델 현황" | 화면 정의서 SCR-02 현재 상태(사용량 그래프 + 사용 중 모델 목록) 유지 | 2026-12-08 |
 | 브랜치 | `dev` 기본 개발, `main` 배포. 작업 브랜치는 `dev`에서 따서 `dev`로 병합 | 2026-12-08 |
-| 기준 문서 | `docs/refs/` 요구사항 정의서(FR/NFR/IF 번호), 화면 정의서(SCR/MSG 번호) | v0.1 |
+| 기준 문서 | `docs/refs/` 요구사항 정의서 210(FR/NFR/IF 번호), 화면 정의서 230(SCR/MSG 번호), **물리 ERD 260**(테이블·컬럼·인덱스) | 각 v0.1 |
+| 커밋 규칙 | 기능 단위, Conventional Commits `type(scope): 요약`, 버전 번호 없음 | 2026-12-08 |
 
-### 현재 코드 (Phase 0 · 기준 프로토타입)
+### 현재 코드 (2026-12-08 · 1차 구현 + DB 안정화 `dev_lsh`)
 | 항목 | 내용 |
 |---|---|
-| 프론트엔드 | React 19 + TypeScript + Vite (`frontend/`, 포트 3000, `/api` → 8000 프록시). 차트는 라이브러리 없이 SVG |
-| 백엔드 | FastAPI + uvicorn (`backend/`, 포트 8000, API 문서 `/docs`) |
-| DB | SQLite `backend/data/voc.db` (자동 생성) — **본 개발에서 PostgreSQL로 교체** |
-| AI | `config.yaml` `ai.mode`: `fake`(규칙 기반, 기본) / `openai`(OpenAI 호환). `chat_model` 하나가 판단+답변 → **본 개발에서 역할 분리** |
-| 상세 | `docs/PROTOTYPE.md` |
+| 프론트엔드 | React 19 + TypeScript + Vite (`frontend/`, 포트 3000, `/api` → 8000 프록시). 화면 10개(SCR-01~10) 동작. 차트는 SVG |
+| 백엔드 | FastAPI + uvicorn (`backend/`, 포트 8000). API 26개 (IF-01~27 대응), 동기 방식, SQL 직접 작성 |
+| DB 연결 | **PostgreSQL** (psycopg 3 + `psycopg_pool` 연결 풀, 1~10개). `backend/app/db.py` — 함수 호출마다 연결을 빌려 쓰고 성공이면 commit, 예외면 rollback. `?` → `%s` 변환으로 프로토타입 SQL 재사용 |
+| 스키마 | 테이블 9개. **정의는 `backend/app/schema.sql` 한 곳**. 백엔드 시작 때 `db.init()`이 실행(`IF NOT EXISTS`, 여러 번 실행해도 안전). Docker init(`infra/postgres/init/`)은 확장(vector, pg_trgm) 설치만 담당. 마이그레이션 도구 없음(컬럼 변경은 DB 초기화 필요) |
+| 시드 | 빈 DB면 데모 업체·사용자·매뉴얼·30일 사용량 생성. SQLite 관련 코드·설정은 모두 제거 |
+| DB 접속 정보 | `config.database_url()`: 환경변수 `DATABASE_URL` → 루트 `.env`의 `DATABASE_URL` → `POSTGRES_*`로 조합. `postgresql+psycopg://` 형식도 받음. DB가 안 떠 있으면 시작 때 안내 메시지와 함께 실패 |
+| AI | `config.yaml` `ai.mode: openai`(**기본 = Ollama**, `qwen3.5:4b`) / `fake`(모델 없이 확인용). `chat_model` 하나가 판단+답변 — 역할 분리 전 |
+| 임베딩·검색 | `embedding.mode: hash`(기본). 임베딩은 TEXT(JSON)로 저장, 검색은 파이썬에서 코사인 + 글자 n-gram — **pgvector 미사용** |
+| 상세 | `docs/PROTOTYPE.md` (프로토타입 설계 메모) |
+
+### ERD(260) 대비 구현 차이
+1차 구현은 "PostgreSQL 연결 교체"까지다. 테이블·컬럼 이름은 ERD와 같지만, 타입·제약·인덱스는 아직 프로토타입 그대로다.
+
+| 구분 | ERD 260 | 현재 구현 |
+|---|---|---|
+| 타입 | `TIMESTAMPTZ`, `TIME`, `JSONB`, `TEXT[]`, `SMALLINT[]`, `BOOLEAN`, `VARCHAR(n)` | 모두 `TEXT`/`INTEGER` (일시는 문자열, JSON은 문자열, `ok`는 0/1) |
+| 임베딩 | `knowledge_chunks.embedding VECTOR(1024)` + `embedding_model`, HNSW(코사인) | `embedding TEXT`(JSON), `embedding_model` 없음, 벡터 인덱스 없음 |
+| 키워드 검색 | `companies.name`·`knowledge_chunks.text`에 `pg_trgm` GIN 인덱스 | 없음 (파이썬 계산) |
+| 인증 컬럼 | `users.email` UNIQUE, `users.password_hash` | 둘 다 없음 (데모 계정 선택) |
+| 모델 사용량 | `model_usage.role`(agent/answer/vision/embedding) + `server` | `kind`(chat/vision/embedding), `server` 없음 |
+| 제약 | CHECK(상태·역할 값, `close_time > open_time` 등), `UNIQUE(doc_id, seq)` | 없음 |
+| 관계 | `bookings.conversation_id` → SET NULL FK, `knowledge_chunks.company_id` FK, RESTRICT 규칙 | 두 FK 없음, 나머지는 기본(NO ACTION)·CASCADE |
+| 기타 | `companies.updated_at`, `knowledge_docs.status` 기본 `processing` | `updated_at` 없음, 기본 `ready` |
+| ERD에 없는 컬럼 | — | `knowledge_docs.stored_path`(업로드 파일 경로, 필요함 → ERD에 추가 필요) |
+
+### 1차 구현에서 확인된 문제 (2026-12-08 점검 → `dev_lsh`에서 처리)
+| 문제 | 처리 |
+|---|---|
+| SQL 오류 1회 후 모든 DB 요청 실패 (전역 연결, 롤백 없음) | ✅ 연결 풀 + 요청 단위 commit/rollback으로 해결 |
+| 스키마 정의가 두 곳 (`db.py` `SCHEMA`, `infra/.../02-ai-voc-schema.sql`) | ✅ `backend/app/schema.sql` 하나로 통일, init SQL은 확장만 |
+| 옛 SQLite가 있으면 데모 데이터 일부만 생성 | ✅ SQLite 이관 코드·`storage.db_path` 설정·로컬 `voc.db` 삭제. SQLite는 더 이상 쓰지 않음 |
+| AI 기본값 | ✅ 기본은 Ollama(`openai`)로 확정. `config.yaml` 주석 정리 |
+| `DATABASE_URL` 형식 (`postgresql+psycopg://` 거부) | ✅ 두 형식 모두 받음, `.env`의 `DATABASE_URL`도 읽음 |
+| 동시 처리 (연결 1개 + 락) | ✅ 연결 풀(최대 10개) |
+| 마이그레이션 도구 없음 | 남음 → DEV_PLAN Phase 1-4 (ERD 반영 때 함께) |
 
 ### 제안 (팀 확인 후 확정)
 | 항목 | 제안 |

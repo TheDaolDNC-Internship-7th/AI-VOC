@@ -6,6 +6,10 @@ docs/CLAUDE.md
 Thumbs.db
 desktop.ini
 
+# Office·LibreOffice 문서를 열 때 생기는 잠금 파일
+~$*
+.~lock.*#
+
 # 에디터 (공유 설정 .vscode/settings.json, extensions.json 은 커밋)
 .vscode/*
 !.vscode/settings.json
