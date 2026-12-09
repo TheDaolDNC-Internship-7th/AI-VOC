@@ -19,17 +19,19 @@ def _looks_broken(text: str, expect_korean: bool) -> bool:
         return False
     if "\ufffd" in text:
         return True
-    hangul = sum("\uac00" <= ch <= "\ud7a3" or "\u1100" <= ch <= "\u11ff" for ch in compact)
+    # 완성형 음절만 한글로 센다. 깨진 CMap 은 옛한글 자모(U+1100~11FF, 예: ᅕ)를 자주 만들어 내서
+    # 자모까지 세면 깨진 페이지가 "한글이 있다"고 판단돼 OCR 을 건너뛴다.
+    hangul = sum("\uac00" <= ch <= "\ud7a3" for ch in compact)
     non_ascii = sum(ord(ch) > 127 for ch in compact)
     odd = sum(unicodedata.category(ch)[0] in {"S", "C"} for ch in compact)
-    if expect_korean and len(compact) >= 24:
-        if hangul < 2 and non_ascii / len(compact) > 0.08:
-            return True
-        # Broken ToUnicode/CMap tables often produce many letters from unrelated scripts,
-        # so counting only replacement characters or symbols misses visibly garbled Korean.
+    if expect_korean and len(compact) >= 24 and hangul < 2 and non_ascii / len(compact) > 0.08:
+        return True
+    if len(compact) >= 24:
+        # 깨진 ToUnicode/CMap 은 엉뚱한 문자권(바탁·텔루구·옛한글 자모 등) 글자를 쏟아낸다.
+        # 제목으로 언어를 알 수 없어도 잡히도록 expect_korean 과 무관하게 검사한다.
         unrelated_letters = sum(
             ch.isalpha()
-            and not ("\uac00" <= ch <= "\ud7a3" or "\u1100" <= ch <= "\u11ff"
+            and not ("\uac00" <= ch <= "\ud7a3"
                      or "\u3130" <= ch <= "\u318f" or "A" <= ch <= "Z" or "a" <= ch <= "z"
                      or "\u3400" <= ch <= "\u9fff" or "\uf900" <= ch <= "\ufaff"
                      or "\u3040" <= ch <= "\u30ff")
@@ -192,7 +194,7 @@ def _image_items(pdf, page, page_no: int, doc: dict, seen: set[str]) -> list[Ext
                                (doc["id"], image_key))
             old_meta = db.jload(old_chunk["meta"], {}) if old_chunk else {}
             caption = old_meta.get("caption", "")
-            if not caption:
+            if not caption and config.get().get("pdf_images", {}).get("caption", True):
                 try:
                     caption = ai.describe_image(
                         target, "이 그림의 제품·부품·상황을 1~2문장으로 설명하세요. "
@@ -215,7 +217,7 @@ def extract_pdf(path: Path, doc: dict) -> list[ExtractedItem]:
 
     items: list[ExtractedItem] = []
     seen_images: set[str] = set()
-    expect_korean = bool(re.search(r"[가-힣]", doc["title"]))
+    expect_korean = bool(re.search(r"[가-힣]", unicodedata.normalize("NFC", doc["title"] or "")))
     with pymupdf.open(path) as pdf:
         for page_no, page in enumerate(pdf, start=1):
             tables, table_pieces = _table_texts(page)

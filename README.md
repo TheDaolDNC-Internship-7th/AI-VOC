@@ -11,7 +11,8 @@
 
 | 문서 | 내용 |
 |---|---|
-| [docs/refs/](docs/refs/) | 요구사항 정의서(210), 화면 정의서(230) |
+| [deliverables/200_분석설계/](deliverables/200_분석설계/) | 요구사항 정의서(210), 화면 정의서(230), 물리 ERD(260) |
+| [deliverables/100_기획_환경구축/](deliverables/100_기획_환경구축/) | WBS, 사업 전략 제안서, 과제 주제 |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 기술 스펙, AI 모델 연결 구조, 개발 환경 기준 |
 | [docs/PRD.md](docs/PRD.md) · [docs/DEV_PLAN.md](docs/DEV_PLAN.md) · [docs/DEVLOG.md](docs/DEVLOG.md) | 요구사항 요약 · 개발 계획 · 작업 이력 |
 | [docs/PROTOTYPE.md](docs/PROTOTYPE.md) | 프로토타입 설계 메모 |
@@ -42,6 +43,7 @@
 | Node 24 | nvm: `nvm install` (저장소 루트에서, `.nvmrc` 읽음) | nvm-windows: `winget install CoreyButler.NVMforWindows` 후 `nvm install 24` · `nvm use 24` |
 | Docker | Docker Desktop (`brew install --cask docker`) | Docker Desktop (`winget install Docker.DockerDesktop`, WSL2 필요) |
 | Ollama | `brew install ollama` 또는 공식 설치 파일 | `winget install Ollama.Ollama` |
+| LibreOffice (HWP 매뉴얼 등록 시) | `brew install --cask libreoffice` | `winget install TheDocumentFoundation.LibreOffice` |
 | 에디터 (권장) | VS Code — 저장소를 열면 권장 확장(EditorConfig, Python) 설치 안내가 뜹니다 | 같음 |
 
 Windows는 clone 전에 한 번 실행합니다 (`.gitattributes`가 LF로 맞춥니다).
@@ -105,7 +107,7 @@ npm run dev
 
 ### AI 모드
 
-`backend/config.yaml`의 기본값은 **`ai.mode: openai`(Ollama 대화 모델 사용)**, **`embedding.mode: hash`(모델 없는 해시 임베딩)** 입니다.
+`backend/config.yaml`의 기본값은 **`ai.mode: openai`(Ollama 대화 모델 사용)**, **`embedding.mode: openai`(Ollama `bge-m3` 임베딩)** 입니다.
 Ollama가 꺼져 있으면 답변이 규칙 기반으로 대체되고 오류 로그가 남습니다. 모델 없이 화면만 확인하려면 가짜 AI 모드로 실행합니다.
 
 ```bash
@@ -113,12 +115,12 @@ cd backend
 
 # macOS — 모델 없이 (가짜 AI)
 VOC_AI_MODE=fake uv run python -m app
-# macOS — 임베딩도 Ollama(bge-m3)로
-VOC_EMBED_MODE=openai uv run python -m app
+# macOS — 임베딩도 모델 없이 (해시 임베딩, 검색 품질 낮음)
+VOC_EMBED_MODE=hash uv run python -m app
 
 # Windows PowerShell
 $env:VOC_AI_MODE="fake"; uv run python -m app
-$env:VOC_EMBED_MODE="openai"; uv run python -m app
+$env:VOC_EMBED_MODE="hash"; uv run python -m app
 ```
 
 CPU에서 qwen3.5:4b는 답변 하나에 15~40초쯤 걸립니다. 임베딩 모드를 바꾸면 저장된 벡터와 맞지 않으므로 DB를 초기화(`docker compose down -v` → `up -d`)하고 다시 실행합니다.
@@ -145,7 +147,41 @@ CPU에서 qwen3.5:4b는 답변 하나에 15~40초쯤 걸립니다. 임베딩 모
 - 앱 시작 시 PostgreSQL에 ERD 테이블이 자동 생성되고, 빈 DB에는 데모 업체·사용자 데이터가 자동 등록됩니다.
 - 기존 DB 볼륨에도 백엔드가 시작될 때 스키마를 적용합니다. Docker 초기화 SQL은 새 볼륨 생성 때 실행됩니다.
 - 지식 벡터는 Ollama `bge-m3` 임베딩(1024차원)으로 만들고 pgvector 코사인 검색을 사용합니다. 기존 지식 청크를 새 설정으로 다시 만들려면 `cd backend && uv run python -m app.reindex`를 실행합니다.
-- PDF의 텍스트 추출은 PyMuPDF를 사용합니다. 스캔본이나 텍스트 추출이 깨지는 PDF는 지원하지 않으므로 TXT/MD 또는 텍스트가 포함된 PDF로 등록합니다. HWP/HWPX는 LibreOffice가 설치되어 있어야 PDF로 변환됩니다.
+
+### 매뉴얼 등록 (파일 형식·OCR)
+| 형식 | 처리 |
+|---|---|
+| TXT · MD | 그대로 읽음 (UTF-8, CP949) |
+| PDF | PyMuPDF로 글자를 읽음. 표는 표 청크, 그림은 이미지 모델 설명을 붙인 이미지 청크로 따로 저장 |
+| **스캔 PDF** | 글자가 없거나 깨진 페이지만 한국어 OCR(RapidOCR, CPU)로 읽음. 한 쪽에 1~2초 |
+| HWP · HWPX | LibreOffice로 PDF로 바꾼 뒤 PDF와 같이 처리 (LibreOffice 설치 필요) |
+| 이미지 | 업체가 쓴 설명·태그(+이미지 모델 자동 설명)로 검색 |
+
+- **OCR 모델은 처음 OCR할 때 인터넷에서 자동으로 받습니다** (약 18MB, `backend/.venv` 안에 저장). 미리 받아 두려면 `cd backend` 후 `uv run python -c "from app.services.extractors.ocr import _engine; _engine()"`. `.venv`를 지우고 다시 만들면 다시 받습니다.
+- OCR 설정(켜기·해상도)은 `config.yaml`의 `pdf_ocr`.
+- 등록은 백그라운드에서 진행되며, 목록의 상태가 `처리 중` → `검색 가능`/오류로 바뀝니다.
+- **PC가 느리면** `config.yaml`의 `pdf_images.caption: false`로 PDF 그림 설명(비전 모델 호출)을 끄세요. 그림이 많은 PDF에서 가장 오래 걸리는 단계입니다. 그림 청크는 "PDF 안의 이미지"로만 등록되고, '청크 보기'에서 메모를 달 수 있습니다.
+
+### 등록한 지식 주고받기 (느린 PC용)
+빠른 PC에서 등록한 매뉴얼을 OCR·그림 설명·임베딩 없이 그대로 넘겨받습니다. **업체 하나의 지식 문서·청크·파일만** 옮기고, 대화·예약·계정·로그는 건드리지 않습니다.
+```bash
+cd backend
+# 보내는 쪽: backend/data/exports/kb_company1_날짜.zip 생성
+uv run python -m app.kb_export --company "온누리 가전서비스"
+# 받는 쪽: 같은 이름의 업체로 추가 (같은 제목 문서는 건너뜀, 바꾸려면 --replace)
+uv run python -m app.kb_import kb_company1_20261209-1500.zip
+```
+- 양쪽 `config.yaml`의 `embedding`(mode·model·dim)이 같아야 합니다. 다르면 가져오지 않습니다.
+- 업체는 이름으로 찾습니다. 다른 업체로 넣으려면 `--company`. 받는 쪽 백엔드가 켜져 있어도 됩니다.
+- zip에는 업로드 원본이 들어 있으니 팀 밖으로 공유하지 마세요.
+
+### 테스트·검색 평가
+```bash
+cd backend
+uv run pytest                        # 단위 테스트
+uv run python -m evals.run_rag       # 매뉴얼 검색 평가 (DB·Ollama 필요, 개발 DB는 건드리지 않음)
+```
+- 검색 평가 내용과 결과 읽는 법: [backend/evals/README.md](backend/evals/README.md). 임베딩 모델·청크 크기·`rag` 설정을 바꾸면 돌려서 `min_score`를 확인합니다.
 
 ### 의존성 추가
 - 백엔드 `cd backend && uv add <패키지>`, 프론트 `cd frontend && npm install <패키지>` — lock 파일까지 함께 커밋합니다.

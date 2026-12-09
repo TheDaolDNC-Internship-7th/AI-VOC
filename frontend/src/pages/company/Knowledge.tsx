@@ -138,7 +138,7 @@ function Upload({ onDone }: { onDone: () => void }) {
         <button className="btn primary" disabled={busy} onClick={submit}>{busy ? '처리 중…' : '등록 (청크·임베딩)'}</button>
       </div>
       <div className="notice mt-16" style={{ marginBottom: 0 }}>
-        <b>추출 안내</b> — PDF는 내장된 텍스트만 추출합니다. 스캔본이나 추출 글자가 깨지는 PDF는 등록할 수 없으므로 TXT/MD 또는 텍스트가 포함된 PDF를 사용하세요. PDF 안의 표와 그림은 별도 청크로 나누며, 그림 메모는 청크 보기에서 추가할 수 있습니다.
+        <b>추출 안내</b> — PDF는 내장된 글자를 읽고, 스캔본처럼 글자가 없거나 깨진 페이지는 OCR로 읽습니다(한 쪽에 몇 초). OCR은 글자를 가끔 잘못 읽으니 '청크 보기'에서 결과를 확인하세요. PDF 안의 표와 그림은 별도 청크로 나누며, 그림 메모는 청크 보기에서 추가할 수 있습니다.
       </div>
     </div>
   )

@@ -146,6 +146,18 @@ def ingest(doc_id: int) -> int:
     return len(pieces)
 
 
+def delete_document(doc: dict) -> None:
+    """문서 행(청크는 CASCADE)과 업로드 원본, PDF 에서 잘라낸 그림 파일까지 지운다."""
+    files = {doc["stored_path"]} if doc.get("stored_path") else set()
+    for row in db.all("SELECT meta FROM knowledge_chunks WHERE doc_id = ?", (doc["id"],)):
+        image = db.jload(row["meta"], {}).get("image")
+        if image:
+            files.add(image)
+    db.run("DELETE FROM knowledge_docs WHERE id = ?", (doc["id"],))
+    for rel in files:
+        (config.upload_dir() / rel).unlink(missing_ok=True)
+
+
 def update_image_note(doc_id: int, chunk_id: int, company_id: int, note: str, tags: str) -> None:
     row = db.one("""SELECT c.id, c.text, c.meta, c.chunk_type, d.title
                      FROM knowledge_chunks c JOIN knowledge_docs d ON d.id = c.doc_id
