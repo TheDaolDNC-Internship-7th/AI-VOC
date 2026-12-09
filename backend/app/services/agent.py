@@ -109,7 +109,7 @@ def execute(ctx: Ctx, name: str, args: dict) -> Any:
             for h in hits:
                 if h["chunk_id"] not in {s.get("chunk_id") for s in ctx.sources}:
                     ctx.sources.append({"chunk_id": h["chunk_id"], **_source_view(h)})
-            result = [{"title": h["doc_title"], "score": h["score"], "content": h["text"],
+            result = [{"title": h["doc_title"], "score": h["score"], "content": h["context"],
                        **({"image_caption": h["meta"].get("caption")} if h["meta"].get("image") else {})}
                       for h in hits] or {"found": False, "message": "관련 매뉴얼을 찾지 못함"}
         elif name == "analyze_image":

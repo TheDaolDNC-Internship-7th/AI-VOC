@@ -18,7 +18,7 @@
 | 기준 문서 | `docs/refs/` 요구사항 정의서 210(FR/NFR/IF 번호), 화면 정의서 230(SCR/MSG 번호), **물리 ERD 260**(테이블·컬럼·인덱스) | 각 v0.1 |
 | 커밋 규칙 | 기능 단위, Conventional Commits `type(scope): 요약`, 버전 번호 없음 | 2026-12-08 |
 
-### 현재 코드 (2026-12-08 · 1차 구현 + DB 안정화 `dev_lsh`)
+### 현재 코드 (2026-12-09 · 1차 구현 + DB 안정화 + 청킹·검색 평가 `feat/chunking`)
 | 항목 | 내용 |
 |---|---|
 | 프론트엔드 | React 19 + TypeScript + Vite (`frontend/`, 포트 3000, `/api` → 8000 프록시). 화면 10개(SCR-01~10) 동작. 차트는 SVG |
@@ -28,7 +28,10 @@
 | 시드 | 빈 DB면 데모 업체·사용자·매뉴얼·30일 사용량 생성. SQLite 관련 코드·설정은 모두 제거 |
 | DB 접속 정보 | `config.database_url()`: 환경변수 `DATABASE_URL` → 루트 `.env`의 `DATABASE_URL` → `POSTGRES_*`로 조합. `postgresql+psycopg://` 형식도 받음. DB가 안 떠 있으면 시작 때 안내 메시지와 함께 실패 |
 | AI | `config.yaml` `ai.mode: openai`(**기본 = Ollama**, `qwen3.5:4b`) / `fake`(모델 없이 확인용). `chat_model` 하나가 판단+답변 — 역할 분리 전 |
-| 임베딩·검색 | `embedding.mode: hash`(기본). 임베딩은 TEXT(JSON)로 저장, 검색은 파이썬에서 코사인 + 글자 n-gram — **pgvector 미사용** |
+| 임베딩·검색 | `embedding.mode: openai`(기본 = Ollama `bge-m3`, 1024차원) / `hash`(모델 없이 확인용). 임베딩은 TEXT(JSON)로 저장, 검색은 파이썬에서 0.5 × 코사인 + 0.5 × 키워드(글자 2-gram·영숫자 코드) — **pgvector 미사용** |
+| 청킹 | 문장 단위로 500자까지 묶음(문장을 자르지 않음, 500자 넘는 한 문장만 강제 분할). 겹침 80자도 문장 단위. 마크다운 제목은 청크 경계 (`feat/chunking`) |
+| 근거 확장 | 상위 `top_k`(3)개 중 `min_score`(0.25) 이상인 청크마다 같은 문서의 앞뒤 `neighbor_window`(1)개 청크를 붙여 LLM에 전달. 겹치는 범위는 한 덩어리로 합치고 반복되는 제목·겹침 문장은 지움 |
+| 검색 평가 | `backend/evals/` — 질문 45개(답 있음 36 · 답 없음 9)로 정답 청크 순위와 `min_score`별 정답 수를 측정. 실행: `cd backend && uv run python -m evals.run_rag` (상세 `backend/evals/README.md`) |
 | 상세 | `docs/PROTOTYPE.md` (프로토타입 설계 메모) |
 
 ### ERD(260) 대비 구현 차이
