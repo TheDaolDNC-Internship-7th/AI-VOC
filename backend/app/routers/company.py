@@ -135,7 +135,8 @@ async def upload_doc(background: BackgroundTasks, file: UploadFile | None = File
         if len(data) > cfg["max_mb"] * 2**20:
             raise HTTPException(400, f"최대 {cfg['max_mb']}MB 까지 올릴 수 있습니다.")
         rel = f"kb/{c['id']}/{uuid.uuid4().hex[:10]}{ext}"
-        kind = "image" if ext in (".png", ".jpg", ".jpeg", ".webp") else "pdf" if ext == ".pdf" else "text"
+        kind = ("image" if ext in (".png", ".jpg", ".jpeg", ".webp")
+                else "pdf" if ext in (".pdf", ".hwp", ".hwpx") else "text")
         name = file.filename
     elif text.strip():
         data, ext, kind, name = text.encode("utf-8"), ".md", "text", None
@@ -159,6 +160,22 @@ class CaptionIn(BaseModel):
     tags: str = ""
 
 
+class ImageChunkNoteIn(BaseModel):
+    note: str = ""
+    tags: str = ""
+
+
+@router.put("/knowledge/{doc_id}/chunks/{chunk_id}/note")
+def update_image_chunk_note(doc_id: int, chunk_id: int, body: ImageChunkNoteIn, u: dict = Depends(manager)):
+    c = my_company(u)
+    try:
+        rag.update_image_note(doc_id, chunk_id, c["id"], body.note, body.tags)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    audit.log("knowledge.image_note", user=u, target=f"doc:{doc_id}/chunk:{chunk_id}")
+    return {"ok": True}
+
+
 @router.put("/knowledge/{doc_id}/caption")
 def update_caption(doc_id: int, body: CaptionIn, u: dict = Depends(manager)):
     """이미지 매뉴얼의 설명 메타데이터 수정 → 재임베딩."""
@@ -175,7 +192,7 @@ def update_caption(doc_id: int, body: CaptionIn, u: dict = Depends(manager)):
 @router.get("/knowledge/{doc_id}/chunks")
 def doc_chunks(doc_id: int, u: dict = Depends(manager)):
     c = my_company(u)
-    rows = db.all("SELECT id, seq, text, meta FROM knowledge_chunks WHERE doc_id = ? AND company_id = ? ORDER BY seq",
+    rows = db.all("SELECT id, seq, text, meta, chunk_type FROM knowledge_chunks WHERE doc_id = ? AND company_id = ? ORDER BY seq",
                   (doc_id, c["id"]))
     return [{**r, "meta": db.jload(r["meta"], {})} for r in rows]
 

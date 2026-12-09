@@ -48,6 +48,12 @@ def init() -> None:
                            ".env 의 POSTGRES_PORT 가 맞는지 확인하세요.") from e
     with pool.connection() as c:
         c.execute(SCHEMA_FILE.read_text(encoding="utf-8"))
+        meta_type = c.execute("""SELECT data_type FROM information_schema.columns
+                                WHERE table_schema = current_schema()
+                                  AND table_name = 'knowledge_chunks' AND column_name = 'meta'""").fetchone()
+        if meta_type and meta_type["data_type"] == "text":
+            c.execute("""ALTER TABLE knowledge_chunks ALTER COLUMN meta TYPE JSONB
+                         USING CASE WHEN meta IS NULL OR meta = '' THEN '{}'::jsonb ELSE meta::jsonb END""")
     _pool = pool
     log.info("DB 연결 풀 준비 (스키마 적용: %s)", SCHEMA_FILE.name)
 
@@ -92,6 +98,26 @@ def insert(table: str, data: dict[str, Any]) -> int:
         return row["id"]
 
 
+def replace_chunks(doc_id: int, rows: list[tuple[int, int, str, str, str, str]]) -> None:
+    """문서 청크와 임베딩을 한 트랜잭션으로 교체한다. 실패하면 이전 청크를 보존한다."""
+    with _get_pool().connection() as c:
+        c.execute("DELETE FROM knowledge_chunks WHERE doc_id = %s", (doc_id,))
+        if rows:
+            with c.cursor() as cur:
+                cur.executemany(
+                    """INSERT INTO knowledge_chunks
+                       (doc_id, company_id, seq, text, meta, chunk_type, embedding_vector)
+                       VALUES (%s, %s, %s, %s, %s::jsonb, %s, %s::vector)""",
+                    [(doc_id, *row) for row in rows],
+                )
+
+
+def update_chunk_embedding(chunk_id: int, text: str, meta: str, vector: str) -> None:
+    with _get_pool().connection() as c:
+        c.execute("""UPDATE knowledge_chunks SET text = %s, meta = %s::jsonb, embedding_vector = %s::vector
+                     WHERE id = %s""", (text, meta, vector, chunk_id))
+
+
 def update(table: str, row_id: int, data: dict[str, Any]) -> None:
     if not data:
         return
@@ -102,6 +128,8 @@ def update(table: str, row_id: int, data: dict[str, Any]) -> None:
 def jload(s: str | None, default: Any = None) -> Any:
     if not s:
         return default
+    if isinstance(s, (dict, list, int, float, bool)):
+        return s
     try:
         return json.loads(s)
     except (ValueError, TypeError):

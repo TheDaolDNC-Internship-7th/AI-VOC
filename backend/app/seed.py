@@ -154,37 +154,69 @@ def _washer(x: int, y: int) -> tuple[int, int, int]:
 
 
 def ensure() -> bool:
-    if db.one("SELECT id FROM users LIMIT 1"):
+    has_users = db.one("SELECT id FROM users LIMIT 1") is not None
+    seed_admin = db.one("SELECT id FROM users WHERE email = 'admin@voc.example'")
+    if has_users and not seed_admin:
         return False
+    companies_complete = all(db.one("SELECT id FROM companies WHERE name = ?", (c["name"],)) for c in COMPANIES)
+    managers_complete = all(db.one("SELECT id FROM users WHERE email = ?", (c["manager"][1],)) for c in COMPANIES)
+    customers_complete = all(db.one("SELECT id FROM users WHERE email = ?", (email,)) for _, email, _ in CUSTOMERS)
+    has_usage = bool(db.one("SELECT COUNT(*) AS n FROM model_usage")["n"])
+    if has_users and companies_complete and managers_complete and customers_complete and has_usage:
+        return False
+
     rnd = random.Random(42)
     now = datetime.now()
     created = (now - timedelta(days=40)).strftime("%Y-%m-%d %H:%M:%S")
-    db.insert("users", {"role": "admin", "name": "시스템관리자", "email": "admin@voc.example", "created_at": created})
+    if not seed_admin:
+        db.insert("users", {"role": "admin", "name": "시스템관리자", "email": "admin@voc.example", "created_at": created})
     company_ids: list[int] = []
     for c in COMPANIES:
         data = {k: v for k, v in c.items() if k not in ("manager", "docs", "image")}
-        cid = db.insert("companies", {**data, "created_at": created})
+        existing_company = db.one("SELECT id FROM companies WHERE name = ?", (c["name"],))
+        cid = existing_company["id"] if existing_company else db.insert("companies", {**data, "created_at": created})
         company_ids.append(cid)
-        db.insert("users", {"role": "company", "name": c["manager"][0], "email": c["manager"][1],
-                            "company_id": cid, "created_at": created})
+        manager = db.one("SELECT id FROM users WHERE email = ?", (c["manager"][1],))
+        if manager:
+            db.update("users", manager["id"], {"company_id": cid})
+        else:
+            db.insert("users", {"role": "company", "name": c["manager"][0], "email": c["manager"][1],
+                                "company_id": cid, "created_at": created})
         for title, text in c["docs"]:
-            rel = f"kb/{cid}/seed_{len(title)}_{abs(hash(title)) % 10000}.md"
+            existing_doc = db.one("SELECT id, stored_path FROM knowledge_docs WHERE company_id = ? AND title = ?",
+                                  (cid, title))
+            rel = existing_doc["stored_path"] if existing_doc else f"kb/{cid}/seed_{len(title)}_{abs(hash(title)) % 10000}.md"
             p = config.upload_dir() / rel
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(text, encoding="utf-8")
-            did = db.insert("knowledge_docs", {"company_id": cid, "title": title, "kind": "text", "filename": f"{title}.md",
-                                               "stored_path": rel, "created_at": created})
-            rag.ingest(did)
+            if not p.exists():
+                p.write_text(text, encoding="utf-8")
+            did = existing_doc["id"] if existing_doc else db.insert(
+                "knowledge_docs", {"company_id": cid, "title": title, "kind": "text", "filename": f"{title}.md",
+                                    "stored_path": rel, "created_at": created})
+            if not db.one("SELECT id FROM knowledge_chunks WHERE doc_id = ? AND embedding_vector IS NOT NULL LIMIT 1", (did,)):
+                rag.ingest(did)
         if c.get("image"):
             title, caption, tags = c["image"]
-            rel = f"kb/{cid}/seed_washer_filter.png"
-            (config.upload_dir() / rel).write_bytes(_png(320, 320, _washer))
-            did = db.insert("knowledge_docs", {"company_id": cid, "title": title, "kind": "image",
-                                               "filename": "washer_filter.png", "stored_path": rel,
-                                               "image_caption": caption, "tags": tags, "created_at": created})
-            rag.ingest(did)
+            existing_doc = db.one("SELECT id, stored_path FROM knowledge_docs WHERE company_id = ? AND title = ?",
+                                  (cid, title))
+            rel = existing_doc["stored_path"] if existing_doc else f"kb/{cid}/seed_washer_filter.png"
+            image_path = config.upload_dir() / rel
+            image_path.parent.mkdir(parents=True, exist_ok=True)
+            if not image_path.exists():
+                image_path.write_bytes(_png(320, 320, _washer))
+            did = existing_doc["id"] if existing_doc else db.insert(
+                "knowledge_docs", {"company_id": cid, "title": title, "kind": "image",
+                                   "filename": "washer_filter.png", "stored_path": rel,
+                                   "image_caption": caption, "tags": tags, "created_at": created})
+            if not db.one("SELECT id FROM knowledge_chunks WHERE doc_id = ? AND embedding_vector IS NOT NULL LIMIT 1", (did,)):
+                rag.ingest(did)
     for name, email, phone in CUSTOMERS:
-        db.insert("users", {"role": "customer", "name": name, "email": email, "phone": phone, "created_at": created})
+        if not db.one("SELECT id FROM users WHERE email = ?", (email,)):
+            db.insert("users", {"role": "customer", "name": name, "email": email, "phone": phone, "created_at": created})
+
+    # Existing usage records are real data; only generate the dashboard sample on an empty usage table.
+    if has_usage:
+        return True
 
     # ---- 대시보드용 과거 사용량 샘플 (데모 — 실제 호출 기록이 아님)
     db.run("DELETE FROM model_usage")

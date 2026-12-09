@@ -4,10 +4,10 @@ import { Badge, Modal, PageHead, Tabs, useToast } from '../../components/ui'
 import { ymd } from '../../lib/format'
 
 interface Doc { id: number; title: string; kind: 'text' | 'pdf' | 'image'; filename: string | null; file_url: string | null; image_caption: string | null; tags: string | null; status: string; chunk_count: number; error: string | null; created_at: string }
-interface Chunk { id: number; seq: number; text: string; meta: { type?: string; page?: number; section?: string; image?: string; caption?: string } }
+interface Chunk { id: number; seq: number; chunk_type: 'text' | 'table' | 'image'; text: string; meta: { type?: string; page?: number; section?: string; image?: string; caption?: string; note?: string; tags?: string } }
 interface Hit { doc_title: string; score: number; vector: number; keyword: number; text: string; meta: Chunk['meta'] }
 
-const KIND: Record<string, [string, string]> = { text: ['텍스트', 'blue'], pdf: ['PDF', ''], image: ['이미지', 'warn'] }
+const KIND: Record<string, [string, string]> = { text: ['텍스트', 'blue'], pdf: ['PDF/HWP', ''], image: ['이미지', 'warn'] }
 
 export default function Knowledge() {
   const [docs, setDocs] = useState<Doc[]>([])
@@ -123,8 +123,8 @@ function Upload({ onDone }: { onDone: () => void }) {
       <div className="stack" style={{ gap: 10 }}>
         <input className="input" placeholder="제목 (비우면 파일명)" value={title} onChange={(e) => setTitle(e.target.value)} />
         {mode === 'file' ? <>
-          <input ref={ref} type="file" accept=".txt,.md,.pdf,.png,.jpg,.jpeg,.webp" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-          <div className="hint">지원: .txt .md .pdf(텍스트 PDF) .png .jpg .webp · 최대 20MB</div>
+          <input ref={ref} type="file" accept=".txt,.md,.pdf,.hwp,.hwpx,.png,.jpg,.jpeg,.webp" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+          <div className="hint">지원: .txt .md .pdf .hwp .hwpx .png .jpg .webp · 최대 20MB · HWP 변환에는 LibreOffice 필요</div>
           {isImage && <>
             <textarea className="textarea" placeholder="이미지 설명 메타데이터 — 이 그림이 무엇을 보여주는지 (예: 세탁기 앞면 오른쪽 아래 배수 필터 위치)" value={caption} onChange={(e) => setCaption(e.target.value)} />
             <input className="input" placeholder="태그 (쉼표 구분, 예: 배수필터, OE)" value={tags} onChange={(e) => setTags(e.target.value)} />
@@ -138,7 +138,7 @@ function Upload({ onDone }: { onDone: () => void }) {
         <button className="btn primary" disabled={busy} onClick={submit}>{busy ? '처리 중…' : '등록 (청크·임베딩)'}</button>
       </div>
       <div className="notice mt-16" style={{ marginBottom: 0 }}>
-        <b>논의 포인트</b> — 스캔 PDF·표·그림이 많은 매뉴얼은 미니프로젝트의 OCR·그림 읽기 파이프라인을 붙일지, 이미지 설명을 업체가 직접 쓸지 비전 모델로 만들지 결정 필요
+        <b>추출 안내</b> — PDF는 내장된 텍스트만 추출합니다. 스캔본이나 추출 글자가 깨지는 PDF는 등록할 수 없으므로 TXT/MD 또는 텍스트가 포함된 PDF를 사용하세요. PDF 안의 표와 그림은 별도 청크로 나누며, 그림 메모는 청크 보기에서 추가할 수 있습니다.
       </div>
     </div>
   )
@@ -170,13 +170,33 @@ function SearchTest() {
 
 function ChunksModal({ doc, onClose }: { doc: Doc; onClose: () => void }) {
   const [rows, setRows] = useState<Chunk[]>([])
+  const [notes, setNotes] = useState<Record<number, string>>({})
+  const [tags, setTags] = useState<Record<number, string>>({})
+  const toast = useToast()
   useEffect(() => { api.get<Chunk[]>(`/api/company/knowledge/${doc.id}/chunks`).then(setRows) }, [doc.id])
+  const saveImageNote = async (chunk: Chunk) => {
+    const note = notes[chunk.id] ?? chunk.meta.note ?? ''
+    const tagText = tags[chunk.id] ?? chunk.meta.tags ?? ''
+    try {
+      await api.put(`/api/company/knowledge/${doc.id}/chunks/${chunk.id}/note`, { note, tags: tagText })
+      setRows((current) => current.map((item) => item.id === chunk.id
+        ? { ...item, text: [item.text.split('\n')[0], item.meta.caption ?? '', note, tagText ? `태그: ${tagText}` : ''].filter(Boolean).join('\n'), meta: { ...item.meta, note, tags: tagText } }
+        : item))
+      toast('이미지 메모를 저장하고 다시 임베딩했습니다.')
+    } catch (e) { toast((e as Error).message, true) }
+  }
   return (
     <Modal title={`청크 보기 — ${doc.title}`} onClose={onClose}>
       <p className="small muted" style={{ marginTop: 0 }}>각 청크 앞에 '문서 제목 › 소제목'을 붙여 맥락을 보존한 채 임베딩합니다.</p>
       {rows.map((c) => (
         <div className="chunk" key={c.id}>
-          <div className="ch"><Badge tone="blue">#{c.seq + 1}</Badge>{c.meta.page && <Badge>p.{c.meta.page}</Badge>}{c.meta.section && <Badge tone="outline">{c.meta.section}</Badge>}{c.meta.type === 'image' && <Badge tone="warn">이미지 메타데이터</Badge>}<span className="spacer" /><span className="small muted">{c.text.length}자</span></div>
+          <div className="ch"><Badge tone="blue">#{c.seq + 1}</Badge><Badge tone={c.chunk_type === 'image' ? 'warn' : c.chunk_type === 'table' ? 'ok' : 'blue'}>{c.chunk_type === 'image' ? '이미지' : c.chunk_type === 'table' ? '표' : '텍스트'}</Badge>{c.meta.page && <Badge>p.{c.meta.page}</Badge>}{c.meta.section && <Badge tone="outline">{c.meta.section}</Badge>}<span className="spacer" /><span className="small muted">{c.text.length}자</span></div>
+          {c.chunk_type === 'image' && c.meta.image && <img src={`/api/files/${c.meta.image}`} alt="문서 이미지" style={{ display: 'block', maxWidth: '100%', maxHeight: 300, objectFit: 'contain', margin: '10px 0' }} />}
+          {c.chunk_type === 'image' && <div className="stack" style={{ margin: '10px 0' }}>
+            <textarea className="textarea" placeholder="이미지 메모: 이 그림에서 찾아야 할 내용이나 업체별 의미" value={notes[c.id] ?? c.meta.note ?? ''} onChange={(e) => setNotes((current) => ({ ...current, [c.id]: e.target.value }))} />
+            <input className="input" placeholder="태그 (쉼표 구분)" value={tags[c.id] ?? c.meta.tags ?? ''} onChange={(e) => setTags((current) => ({ ...current, [c.id]: e.target.value }))} />
+            <div className="row"><span className="spacer" /><button className="btn sm primary" onClick={() => saveImageNote(c)}>메모 저장 · 재임베딩</button></div>
+          </div>}
           {c.text}
         </div>
       ))}
