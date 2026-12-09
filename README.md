@@ -160,6 +160,20 @@ CPU에서 qwen3.5:4b는 답변 하나에 15~40초쯤 걸립니다. 임베딩 모
 - **OCR 모델은 처음 OCR할 때 인터넷에서 자동으로 받습니다** (약 18MB, `backend/.venv` 안에 저장). 미리 받아 두려면 `cd backend` 후 `uv run python -c "from app.services.extractors.ocr import _engine; _engine()"`. `.venv`를 지우고 다시 만들면 다시 받습니다.
 - OCR 설정(켜기·해상도)은 `config.yaml`의 `pdf_ocr`.
 - 등록은 백그라운드에서 진행되며, 목록의 상태가 `처리 중` → `검색 가능`/오류로 바뀝니다.
+- **PC가 느리면** `config.yaml`의 `pdf_images.caption: false`로 PDF 그림 설명(비전 모델 호출)을 끄세요. 그림이 많은 PDF에서 가장 오래 걸리는 단계입니다. 그림 청크는 "PDF 안의 이미지"로만 등록되고, '청크 보기'에서 메모를 달 수 있습니다.
+
+### 등록한 지식 주고받기 (느린 PC용)
+빠른 PC에서 등록한 매뉴얼을 OCR·그림 설명·임베딩 없이 그대로 넘겨받습니다. **업체 하나의 지식 문서·청크·파일만** 옮기고, 대화·예약·계정·로그는 건드리지 않습니다.
+```bash
+cd backend
+# 보내는 쪽: backend/data/exports/kb_company1_날짜.zip 생성
+uv run python -m app.kb_export --company "온누리 가전서비스"
+# 받는 쪽: 같은 이름의 업체로 추가 (같은 제목 문서는 건너뜀, 바꾸려면 --replace)
+uv run python -m app.kb_import kb_company1_20261209-1500.zip
+```
+- 양쪽 `config.yaml`의 `embedding`(mode·model·dim)이 같아야 합니다. 다르면 가져오지 않습니다.
+- 업체는 이름으로 찾습니다. 다른 업체로 넣으려면 `--company`. 받는 쪽 백엔드가 켜져 있어도 됩니다.
+- zip에는 업로드 원본이 들어 있으니 팀 밖으로 공유하지 마세요.
 
 ### 테스트·검색 평가
 ```bash
