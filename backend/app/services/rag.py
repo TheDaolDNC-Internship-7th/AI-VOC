@@ -1,142 +1,203 @@
-"""업체 지식(매뉴얼) 적재·검색.
-
-적재: 원본 → (쪽/문단 단위) 텍스트 → 청크 → 임베딩 → knowledge_chunks
-- 텍스트(.txt/.md): 제목(#) 단위로 묶은 뒤 길이로 자른다. 청크마다 '문서 제목 > 소제목' 을 앞에 붙여 맥락 보존
-- PDF: 쪽마다 텍스트 추출 (meta.page). 스캔 PDF·표·그림 처리는 본 개발 과제 (미니프로젝트 OCR 파이프라인 재사용 후보)
-- 이미지: 이미지 자체는 검색이 안 되므로 '설명 메타데이터(caption)' 를 청크로 저장, meta.image 로 원본 연결
-         → 답변 근거에 이미지를 함께 보여줄 수 있다
-"""
+"""RAG 공통 처리: 의미 단위 청킹, 임베딩, pgvector 검색."""
 from __future__ import annotations
 
-import math
 import re
-from pathlib import Path
 
 from .. import config, db
 from . import ai
+from .extractors import extract_document
 
 
 def _split_sections(text: str) -> list[tuple[str, str]]:
-    """마크다운 제목 기준으로 (소제목, 본문) 목록."""
     sections: list[tuple[str, str]] = []
-    head, buf = "", []
+    heading, buffer = "", []
     for line in text.splitlines():
-        m = re.match(r"^\s*#{1,6}\s+(.*)", line)
-        if m:
-            if "".join(buf).strip():
-                sections.append((head, "\n".join(buf).strip()))
-            head, buf = m.group(1).strip(), []
+        match = re.match(r"^\s*#{1,6}\s+(.*)", line)
+        if match:
+            if "".join(buffer).strip():
+                sections.append((heading, "\n".join(buffer).strip()))
+            heading, buffer = match.group(1).strip(), []
         else:
-            buf.append(line)
-    if "".join(buf).strip():
-        sections.append((head, "\n".join(buf).strip()))
+            buffer.append(line)
+    if "".join(buffer).strip():
+        sections.append((heading, "\n".join(buffer).strip()))
     return sections or [("", text.strip())]
 
 
+def _split_long_paragraph(text: str, size: int) -> list[str]:
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?。！？])\s+|\n+", text) if s.strip()]
+    units: list[str] = []
+    for sentence in sentences or [text]:
+        if len(sentence) <= size:
+            units.append(sentence)
+            continue
+        fragment = ""
+        for word in sentence.split():
+            if len(word) > size:
+                if fragment:
+                    units.append(fragment)
+                    fragment = ""
+                units.extend(word[i:i + size] for i in range(0, len(word), size))
+            elif fragment and len(fragment) + len(word) + 1 > size:
+                units.append(fragment)
+                fragment = word
+            else:
+                fragment = f"{fragment} {word}".strip()
+        if fragment:
+            units.append(fragment)
+
+    parts: list[str] = []
+    current = ""
+    for unit in units:
+        if current and len(current) + len(unit) + 1 > size:
+            parts.append(current)
+            current = unit
+        else:
+            current = f"{current}\n{unit}".strip()
+    if current:
+        parts.append(current)
+    return parts
+
+
 def chunk_text(text: str) -> list[tuple[str, str]]:
-    """(소제목, 청크) 목록. 문단 경계를 우선해 chunk_chars 이하로 자르고 overlap 만큼 겹친다."""
-    rc = config.get()["rag"]
-    size, overlap = rc["chunk_chars"], rc["chunk_overlap"]
-    out: list[tuple[str, str]] = []
-    for head, body in _split_sections(text):
-        paras = [p.strip() for p in re.split(r"\n\s*\n", body) if p.strip()]
-        cur = ""
-        for p in paras:
-            if len(cur) + len(p) + 1 <= size:
-                cur = f"{cur}\n{p}".strip()
+    """제목·문단·문장 순으로 경계를 유지하고 같은 섹션 안에서만 약간 겹친다."""
+    rag_cfg = config.get()["rag"]
+    size, overlap = rag_cfg["chunk_chars"], rag_cfg["chunk_overlap"]
+    output: list[tuple[str, str]] = []
+    for heading, body in _split_sections(text):
+        paragraphs = [p.strip() for p in re.split(r"\n\s*\n", body) if p.strip()]
+        current = ""
+        for paragraph in paragraphs:
+            parts = _split_long_paragraph(paragraph, size) if len(paragraph) > size else [paragraph]
+            for part in parts:
+                if current and len(current) + len(part) + 1 > size:
+                    output.append((heading, current))
+                    tail = current[-overlap:].lstrip() if overlap else ""
+                    current = f"{tail}\n{part}" if tail and len(tail) + len(part) + 1 <= size else part
+                else:
+                    current = f"{current}\n{part}".strip()
+        if current:
+            output.append((heading, current))
+    return output
+
+
+def _vector_literal(values: list[float]) -> str:
+    return "[" + ",".join(f"{float(value):.8f}" for value in values) + "]"
+
+
+def _pieces(doc: dict) -> list[tuple[str, dict, str]]:
+    """형식별 결과를 공통 청크로 바꾼다. 한 이미지 요소는 한 청크로 유지한다."""
+    items = extract_document(doc)
+    pieces: list[tuple[str, dict, str]] = []
+    for item in items:
+        if not item.chunkable:
+            pieces.append((item.text, item.meta, item.chunk_type))
+            continue
+        for section, content in chunk_text(item.text):
+            if not content.strip():
                 continue
-            if cur:
-                out.append((head, cur))
-            while len(p) > size:
-                out.append((head, p[:size]))
-                p = p[size - overlap:]
-            cur = (cur[-overlap:] + "\n" + p).strip() if cur and overlap else p
-        if cur:
-            out.append((head, cur))
-    return out
-
-
-def _pdf_pages(path: Path) -> list[str]:
-    from pypdf import PdfReader
-    return [(p.extract_text() or "") for p in PdfReader(str(path)).pages]
+            meta = {**item.meta, "section": section} if section else dict(item.meta)
+            prefix = doc["title"]
+            if item.meta.get("page"):
+                prefix += f" (p.{item.meta['page']})"
+            if item.chunk_type == "table":
+                prefix += f" 표 {item.meta.get('table', '')}".strip()
+            elif section:
+                prefix += f" > {section}"
+            pieces.append((f"{prefix}\n{content}", meta, item.chunk_type))
+    return pieces
 
 
 def ingest(doc_id: int) -> int:
-    """문서 하나를 청크·임베딩해 저장. 청크 수를 돌려준다."""
+    """원본을 추출·분할·임베딩한 뒤 pgvector 청크를 트랜잭션으로 교체한다."""
     doc = db.one("SELECT * FROM knowledge_docs WHERE id = ?", (doc_id,))
     if not doc:
         raise ValueError("문서 없음")
-    db.run("DELETE FROM knowledge_chunks WHERE doc_id = ?", (doc_id,))
-    title = doc["title"]
-    pieces: list[tuple[str, dict]] = []   # (임베딩할 텍스트, meta)
-    if doc["kind"] == "image":
-        caption = (doc.get("image_caption") or "").strip()
-        tags = (doc.get("tags") or "").strip()
-        text = f"[이미지] {title}\n{caption}" + (f"\n태그: {tags}" if tags else "")
-        pieces.append((text, {"type": "image", "image": doc["stored_path"], "caption": caption}))
-    elif doc["kind"] == "pdf":
-        for i, page in enumerate(_pdf_pages(config.upload_dir() / doc["stored_path"]), start=1):
-            for head, ch in chunk_text(page):
-                pieces.append((f"{title} (p.{i})\n{ch}", {"type": "text", "page": i, "section": head}))
-    else:
-        raw = (config.upload_dir() / doc["stored_path"]).read_text(encoding="utf-8", errors="replace")
-        for head, ch in chunk_text(raw):
-            prefix = f"{title} > {head}" if head else title
-            pieces.append((f"{prefix}\n{ch}", {"type": "text", "section": head}))
+    pieces = _pieces(doc)
     if not pieces:
-        raise ValueError("추출된 텍스트가 없습니다 (스캔 PDF 는 프로토타입에서 미지원)")
-    vecs = ai.embed([p[0] for p in pieces], company_id=doc["company_id"])
-    for i, ((text, meta), vec) in enumerate(zip(pieces, vecs)):
-        db.insert("knowledge_chunks", {
-            "doc_id": doc_id, "company_id": doc["company_id"], "seq": i, "text": text,
-            "meta": db.jdump(meta), "embedding": db.jdump([round(x, 5) for x in vec]),
-        })
+        raise ValueError("추출된 텍스트나 이미지가 없습니다.")
+
+    vectors = ai.embed([text for text, _, _ in pieces], company_id=doc["company_id"])
+    expected_dim = config.get()["embedding"].get("dim", 1024)
+    if any(len(vector) != expected_dim for vector in vectors):
+        actual = sorted({len(vector) for vector in vectors})
+        raise ValueError(f"임베딩 차원 불일치: 모델={actual}, DB 설정={expected_dim}. 같은 임베딩 모델로 재색인하세요.")
+
+    rows = []
+    for seq, ((text, meta, chunk_type), vector) in enumerate(zip(pieces, vectors)):
+        rows.append((doc["company_id"], seq, text, db.jdump(meta), chunk_type, _vector_literal(vector)))
+    db.replace_chunks(doc_id, rows)
     db.update("knowledge_docs", doc_id, {"chunk_count": len(pieces), "status": "ready", "error": None})
     return len(pieces)
 
 
-def _cos(a: list[float], b: list[float]) -> float:
-    return sum(x * y for x, y in zip(a, b)) / ((math.sqrt(sum(x * x for x in a)) or 1) * (math.sqrt(sum(y * y for y in b)) or 1))
+def update_image_note(doc_id: int, chunk_id: int, company_id: int, note: str, tags: str) -> None:
+    row = db.one("""SELECT c.id, c.text, c.meta, c.chunk_type, d.title
+                     FROM knowledge_chunks c JOIN knowledge_docs d ON d.id = c.doc_id
+                     WHERE c.id = ? AND c.doc_id = ? AND c.company_id = ?""",
+                 (chunk_id, doc_id, company_id))
+    if not row or row["chunk_type"] != "image":
+        raise ValueError("업체 이미지 청크를 찾을 수 없습니다.")
+    meta = db.jload(row["meta"], {})
+    meta["note"] = note.strip()
+    meta["tags"] = tags.strip()
+    prefix = row["title"]
+    if meta.get("page"):
+        prefix += f" (p.{meta['page']})"
+    content = "\n".join(part for part in (
+        f"{prefix} 이미지 설명", meta.get("caption", ""), meta["note"],
+        f"태그: {meta['tags']}" if meta["tags"] else "",
+    ) if part)
+    vector = ai.embed([content], company_id=company_id)[0]
+    expected_dim = config.get()["embedding"].get("dim", 1024)
+    if len(vector) != expected_dim:
+        raise ValueError(f"임베딩 차원 {len(vector)}이 DB 차원 {expected_dim}과 다릅니다.")
+    db.update_chunk_embedding(chunk_id, content, db.jdump(meta), _vector_literal(vector))
 
 
-def _bigrams(t: str) -> set[str]:
-    t = re.sub(r"\s+", "", t.lower())
-    return {t[i:i + 2] for i in range(len(t) - 1)}
+def _bigrams(text: str) -> set[str]:
+    text = re.sub(r"\s+", "", text.lower())
+    return {text[i:i + 2] for i in range(len(text) - 1)}
 
 
-def _codes(t: str) -> set[str]:
-    """오류 코드·모델명 같은 영숫자 토큰 (OE, E1, 192.168.0.1 …)."""
-    return {m.lower() for m in re.findall(r"[A-Za-z][A-Za-z0-9.]*|\d+[A-Za-z]+[A-Za-z0-9]*", t)}
+def _codes(text: str) -> set[str]:
+    return {match.lower() for match in re.findall(r"[A-Za-z][A-Za-z0-9.]*|\d+[A-Za-z]+[A-Za-z0-9]*", text)}
 
 
 def lexical(query: str, text: str) -> float:
-    """키워드 점수: 질문 글자 2-gram 이 청크에 얼마나 있는지 + 영숫자 코드 일치 가산."""
-    qb = _bigrams(query)
-    lex = len(qb & _bigrams(text)) / len(qb) if qb else 0.0
-    qc = _codes(query)
-    if qc:
-        lex = 0.6 * lex + 0.4 * (len(qc & _codes(text)) / len(qc))
-    return lex
+    query_bigrams = _bigrams(query)
+    score = len(query_bigrams & _bigrams(text)) / len(query_bigrams) if query_bigrams else 0.0
+    query_codes = _codes(query)
+    if query_codes:
+        score = 0.6 * score + 0.4 * len(query_codes & _codes(text)) / len(query_codes)
+    return score
 
 
 def search(company_id: int, query: str, top_k: int | None = None) -> list[dict]:
-    """업체 지식 안에서만 검색 (업체 간 데이터 격리).
-    하이브리드 점수 = vector_weight × 코사인 + (1 − vector_weight) × 키워드 점수.
-    프로토타입은 파이썬 계산 — 본 개발은 pgvector(코사인) + pg_trgm(키워드) SQL 로 교체."""
-    rc = config.get()["rag"]
-    top_k = top_k or rc["top_k"]
-    rows = db.all("""SELECT c.id, c.text, c.meta, c.embedding, d.title FROM knowledge_chunks c
-                     JOIN knowledge_docs d ON d.id = c.doc_id WHERE c.company_id = ?""", (company_id,))
-    if not rows:
-        return []
-    qv = ai.embed([query], company_id=company_id)[0]
+    """같은 업체의 pgvector 코사인 검색 후보를 가져와 키워드 점수로 재정렬한다."""
+    rag_cfg = config.get()["rag"]
+    top_k = top_k or rag_cfg["top_k"]
+    query_vector = ai.embed([query], company_id=company_id)[0]
+    expected_dim = config.get()["embedding"].get("dim", 1024)
+    if len(query_vector) != expected_dim:
+        raise ValueError(f"질문 임베딩 차원 {len(query_vector)}이 DB 차원 {expected_dim}과 다릅니다.")
+    literal = _vector_literal(query_vector)
+    candidates = max(top_k * 5, 20)
+    rows = db.all("""SELECT c.id, c.text, c.meta, d.title,
+                           1 - (c.embedding_vector <=> ?::vector) AS vector_score
+                    FROM knowledge_chunks c JOIN knowledge_docs d ON d.id = c.doc_id
+                    WHERE c.company_id = ? AND c.embedding_vector IS NOT NULL AND d.status = 'ready'
+                    ORDER BY c.embedding_vector <=> ?::vector LIMIT ?""",
+                  (literal, company_id, literal, candidates))
     scored = []
-    w = rc.get("vector_weight", 0.5)
-    for r in rows:
-        vec = _cos(qv, db.jload(r["embedding"], []))
-        lex = lexical(query, r["text"])
-        meta = db.jload(r["meta"], {})
-        scored.append({"chunk_id": r["id"], "doc_title": r["title"], "score": round(w * vec + (1 - w) * lex, 3),
-                       "vector": round(vec, 3), "keyword": round(lex, 3), "text": r["text"], "meta": meta})
-    scored.sort(key=lambda x: x["score"], reverse=True)
-    return [s for s in scored[:top_k] if s["score"] >= rc["min_score"]]
+    vector_weight = rag_cfg.get("vector_weight", 0.7)
+    for row in rows:
+        vector_score = float(row["vector_score"] or 0)
+        keyword_score = lexical(query, row["text"])
+        score = vector_weight * vector_score + (1 - vector_weight) * keyword_score
+        meta = db.jload(row["meta"], {})
+        scored.append({"chunk_id": row["id"], "doc_title": row["title"], "score": round(score, 3),
+                       "vector": round(vector_score, 3), "keyword": round(keyword_score, 3),
+                       "text": row["text"], "meta": meta})
+    scored.sort(key=lambda item: item["score"], reverse=True)
+    return [item for item in scored[:top_k] if item["score"] >= rag_cfg["min_score"]]

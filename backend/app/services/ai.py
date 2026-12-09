@@ -100,10 +100,11 @@ def describe_image(path: Path, question: str = "", *, company_id: int | None = N
                     tokens_in=800, tokens_out=audit.approx_tokens(desc),
                     latency_ms=int((time.perf_counter() - t0) * 1000) + 5)
         return desc
-    prompt = ("이 이미지를 고객 상담에 필요한 관점에서 한국어로 설명하라. 보이는 제품/화면, 오류 코드·표시등·문구, "
-              "고장이나 이상 징후를 구체적으로 적어라. 추측은 추측이라고 밝혀라.")
-    if question:
-        prompt += f"\n고객 질문: {question}"
+    prompt = question or (
+        "이 이미지를 매뉴얼 검색용으로 분석하라. 실제로 보이는 제목, 라벨, 숫자, 오류 코드와 문구를 "
+        "가능한 한 정확히 옮기고, 이어서 그림·도표·제품·부품·절차의 의미를 한국어로 설명하라. "
+        "확실히 읽히지 않는 부분은 추측하지 말고 판독 불가라고 표시하라."
+    )
     msg = chat([{"role": "user", "content": [
         {"type": "text", "text": prompt},
         {"type": "image_url", "image_url": {"url": image_data_url(path)}},

@@ -144,6 +144,8 @@ CPU에서 qwen3.5:4b는 답변 하나에 15~40초쯤 걸립니다. 임베딩 모
 - 5432 포트를 이미 쓰고 있으면(예: PC에 PostgreSQL을 따로 설치한 경우) `.env`의 `POSTGRES_PORT`를 바꿉니다. 백엔드도 이 값을 읽습니다.
 - 앱 시작 시 PostgreSQL에 ERD 테이블이 자동 생성되고, 빈 DB에는 데모 업체·사용자 데이터가 자동 등록됩니다.
 - 기존 DB 볼륨에도 백엔드가 시작될 때 스키마를 적용합니다. Docker 초기화 SQL은 새 볼륨 생성 때 실행됩니다.
+- 지식 벡터는 Ollama `bge-m3` 임베딩(1024차원)으로 만들고 pgvector 코사인 검색을 사용합니다. 기존 지식 청크를 새 설정으로 다시 만들려면 `cd backend && uv run python -m app.reindex`를 실행합니다.
+- PDF의 텍스트 추출은 PyMuPDF를 사용합니다. 스캔본이나 텍스트 추출이 깨지는 PDF는 지원하지 않으므로 TXT/MD 또는 텍스트가 포함된 PDF로 등록합니다. HWP/HWPX는 LibreOffice가 설치되어 있어야 PDF로 변환됩니다.
 
 ### 의존성 추가
 - 백엔드 `cd backend && uv add <패키지>`, 프론트 `cd frontend && npm install <패키지>` — lock 파일까지 함께 커밋합니다.

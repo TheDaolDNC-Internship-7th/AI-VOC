@@ -12,8 +12,12 @@ storage:
 
 upload:
   max_mb: 20
-  manual_exts: [".txt", ".md", ".pdf", ".png", ".jpg", ".jpeg", ".webp"]
+  manual_exts: [".txt", ".md", ".pdf", ".hwp", ".hwpx", ".png", ".jpg", ".jpeg", ".webp"]
   chat_image_exts: [".png", ".jpg", ".jpeg", ".webp"]
+
+pdf_ocr:
+  enabled: true
+  dpi: 180                    # 스캔 페이지 OCR 해상도 (속도와 인식률 절충)
 
 ai:
   # openai = OpenAI 호환 서버 (Ollama 기본, llama.cpp llama-server, vLLM 등) — tool calling 으로 에이전트 동작 (기본값)
@@ -35,11 +39,11 @@ embedding:
   # openai = OpenAI 호환 /v1/embeddings (예: ollama pull bge-m3)
   mode: openai
   model: bge-m3
-  dim: 512                    # hash 모드 차원
+  dim: 1024                   # bge-m3 출력 차원 (pgvector vector(1024))
 
 rag:
-  chunk_chars: 500
-  chunk_overlap: 80
+  chunk_chars: 1400           # 의미 단위 중심, 대략 300~600 토큰
+  chunk_overlap: 140
   top_k: 3
   vector_weight: 0.5          # 하이브리드 검색: 벡터(의미) 비중. 나머지는 키워드(글자 n-gram·코드) 비중
   min_score: 0.2              # 이 점수 미만이면 '관련 매뉴얼 없음' 으로 처리
