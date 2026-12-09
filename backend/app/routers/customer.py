@@ -81,6 +81,22 @@ def conversation(cid: int, u: dict = Depends(customer)):
     return {**v, "company": c, "messages": msgs}
 
 
+class RenameIn(BaseModel):
+    title: str
+
+
+@router.patch("/conversations/{cid}")
+def rename_conversation(cid: int, body: RenameIn, u: dict = Depends(customer)):
+    """채팅 내역의 상담 제목 변경. 바꾼 제목은 첫 질문 자동 제목('새 상담'일 때만 붙음)으로 덮이지 않는다."""
+    _my_conv(cid, u)
+    title = body.title.strip()
+    if not 1 <= len(title) <= 50:
+        raise HTTPException(400, "제목은 1~50자로 입력하세요.")
+    db.update("conversations", cid, {"title": title})
+    audit.log("chat.rename", user=u, target=f"conversation:{cid}", detail=title)
+    return {"id": cid, "title": title}
+
+
 @router.delete("/conversations/{cid}")
 def delete_conversation(cid: int, u: dict = Depends(customer)):
     _my_conv(cid, u)

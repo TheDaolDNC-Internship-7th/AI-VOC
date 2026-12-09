@@ -66,7 +66,7 @@ function Chats() {
         {!rows.length && <div className="empty">상담 내역이 없습니다.</div>}
       </div>
       <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
-        {sel ? <div className="chat-body" style={{ maxHeight: 600 }}><MessageList messages={msgs} companyName="챗봇" /></div> : <div className="empty">왼쪽에서 상담을 선택하세요.</div>}
+        {sel ? <div className="chat-body" style={{ maxHeight: 600 }}><MessageList messages={msgs} companyName="챗봇" audience="company" /></div> : <div className="empty">왼쪽에서 상담을 선택하세요.</div>}
       </div>
     </div>
   )
