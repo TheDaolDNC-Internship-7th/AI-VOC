@@ -19,6 +19,12 @@ pdf_ocr:
   enabled: true
   dpi: 180                    # 스캔 페이지 OCR 해상도 (속도와 인식률 절충)
 
+pdf_images:
+  # PDF 안 그림마다 비전 모델(ai.vision_model)로 1~2문장 설명을 만든다. 그림이 많은 PDF는 CPU 에서 등록이 가장 오래 걸리는 단계.
+  # 느린 PC는 false: 그림 청크는 "PDF 안의 이미지"로만 등록되고, 화면 '청크 보기'에서 메모를 직접 달 수 있다.
+  # 빠른 PC에서 설명까지 만든 지식은 app.kb_export / app.kb_import 로 넘겨받을 수 있다.
+  caption: true
+
 ai:
   # openai = OpenAI 호환 서버 (Ollama 기본, llama.cpp llama-server, vLLM 등) — tool calling 으로 에이전트 동작 (기본값)
   # fake   = 모델 없이 규칙 기반 플래너 + 템플릿 답변 (Ollama 없이 화면·흐름만 확인할 때)

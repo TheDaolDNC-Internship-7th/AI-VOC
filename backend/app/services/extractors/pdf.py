@@ -194,7 +194,7 @@ def _image_items(pdf, page, page_no: int, doc: dict, seen: set[str]) -> list[Ext
                                (doc["id"], image_key))
             old_meta = db.jload(old_chunk["meta"], {}) if old_chunk else {}
             caption = old_meta.get("caption", "")
-            if not caption:
+            if not caption and config.get().get("pdf_images", {}).get("caption", True):
                 try:
                     caption = ai.describe_image(
                         target, "이 그림의 제품·부품·상황을 1~2문장으로 설명하세요. "
