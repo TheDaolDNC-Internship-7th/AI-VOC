@@ -36,13 +36,17 @@ export default function Settings() {
               <div className="hint">에이전트 시스템 프롬프트에 들어갑니다. 예: "안전 관련 내용은 먼저 강조한다"</div></div>
             <div className="fl">사용 도구</div>
             <div className="fv stack" style={{ gap: 8 }}>
+              <div className="toggle-card on" aria-label="일반 대화: 항상 사용">
+                <span><b>일반 대화</b><br /><span className="small muted">업체 지식이 필요 없는 질문에는 검색 도구 없이 바로 답변</span></span>
+                <span className="small muted">항상 사용</span>
+              </div>
               {company.tool_catalog?.map((t) => (
                 <label key={t.key} className={`toggle-card ${company.tools.includes(t.key) ? 'on' : ''}`}>
                   <input type="checkbox" checked={company.tools.includes(t.key)} onChange={() => toggle(t.key)} />
                   <span><b>{t.label}</b><br /><span className="small muted">{t.desc}</span></span>
                 </label>
               ))}
-              <div className="hint">에이전트는 켜진 도구만 호출할 수 있습니다.</div>
+              <div className="hint">전문 상담은 매뉴얼 검색(RAG), 이미지가 첨부된 상담은 이미지 인식을 사용합니다.</div>
             </div>
           </div>
           <div className="row mt-16"><span className="spacer" /><button className="btn primary" disabled={saving} onClick={save}>저장</button></div>

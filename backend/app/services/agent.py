@@ -4,11 +4,9 @@
           │
      [플래너]  fake: 규칙 기반 / openai: LLM tool calling
           │  필요한 도구 선택 (0개 이상, 최대 max_tool_rounds 회)
+          ├─ 일반 대화             도구 없이 Qwen 직접 응답
           ├─ search_manual         업체 매뉴얼 RAG 검색
-          ├─ analyze_image         이미지 인식 모델 호출 (첨부 이미지가 있을 때)
-          ├─ check_available_slots 예약 가능 시간 조회
-          ├─ create_booking        예약 생성
-          └─ list_my_bookings      내 예약 조회
+          └─ analyze_image         고객 첨부 이미지 분석
           │
      [답변 생성] 도구 결과만 근거로 업체 설정(말투·인사·대체 메시지)대로 답한다
 
@@ -24,21 +22,17 @@ from pathlib import Path
 from typing import Any
 
 from .. import config, db
-from . import ai, audit, booking, rag
+from . import ai, audit, rag
 
 # 업체 설정 키 → 실제 도구 이름
 TOOL_GROUPS = {
     "search_manual": ["search_manual"],
     "analyze_image": ["analyze_image"],
-    "booking": ["check_available_slots", "create_booking", "list_my_bookings"],
 }
 TOOL_LABELS = {
     "search_manual": "매뉴얼 검색(RAG)",
     "analyze_image": "이미지 인식",
-    "check_available_slots": "예약 가능 시간 조회",
-    "create_booking": "예약 생성",
-    "list_my_bookings": "내 예약 조회",
-    "llm_direct": "LLM 직접 응답",
+    "llm_direct": "일반 대화(도구 없이 응답)",
 }
 TOOL_SCHEMAS = {
     "search_manual": {"type": "function", "function": {
@@ -51,21 +45,6 @@ TOOL_SCHEMAS = {
         "description": "고객이 첨부한 이미지를 이미지 인식 모델로 분석해 무엇이 보이는지(제품, 오류 코드, 표시등 등) 설명을 얻는다. 이미지가 첨부된 경우에만 호출.",
         "parameters": {"type": "object", "properties": {
             "question": {"type": "string", "description": "이미지에서 확인할 점"}}}}},
-    "check_available_slots": {"type": "function", "function": {
-        "name": "check_available_slots",
-        "description": "업체의 예약 가능한 날짜·시간을 조회한다.",
-        "parameters": {"type": "object", "properties": {
-            "date": {"type": "string", "description": "YYYY-MM-DD. 생략하면 가까운 날짜 전체"}}}}},
-    "create_booking": {"type": "function", "function": {
-        "name": "create_booking",
-        "description": "고객이 원하는 시간으로 예약(방문·상담·AS 접수)을 생성한다. 날짜와 시간이 확정됐을 때만 호출.",
-        "parameters": {"type": "object", "properties": {
-            "slot_at": {"type": "string", "description": "YYYY-MM-DD HH:MM"},
-            "note": {"type": "string", "description": "예약 사유·증상 요약"}}, "required": ["slot_at"]}}},
-    "list_my_bookings": {"type": "function", "function": {
-        "name": "list_my_bookings",
-        "description": "이 고객의 이 업체 예약 내역을 조회한다.",
-        "parameters": {"type": "object", "properties": {}}}},
 }
 
 
@@ -85,6 +64,7 @@ class Ctx:
         self.trace: list[dict] = []
         self.sources: list[dict] = []
         self.image_desc: str | None = None
+        self.image_relevant: bool | None = None
         self.results: dict[str, Any] = {}   # 도구 이름 → 마지막 결과 (원본)
         self.args: dict[str, dict] = {}
 
@@ -119,16 +99,6 @@ def execute(ctx: Ctx, name: str, args: dict) -> Any:
                 ctx.image_desc = ai.describe_image(ctx.image, args.get("question") or ctx.text,
                                                    company_id=ctx.company["id"])
                 result = {"description": ctx.image_desc}
-        elif name == "check_available_slots":
-            slots = booking.available_slots(ctx.company, args.get("date"))
-            result = {d: [s[11:] for s in v] for d, v in slots.items()} or {"message": "가능한 시간이 없습니다."}
-        elif name == "create_booking":
-            result = booking.create(ctx.company, ctx.customer, args.get("slot_at", ""), args.get("note", ""), ctx.conv_id)
-            if result.get("ok"):
-                audit.log("booking.create", user=ctx.customer, target=f"company:{ctx.company['id']}",
-                          detail=result["slot_at"])
-        elif name == "list_my_bookings":
-            result = booking.my_bookings(ctx.company, ctx.customer) or {"message": "예약 내역이 없습니다."}
         else:
             result = {"error": f"알 수 없는 도구: {name}"}
     except Exception as e:  # noqa: BLE001
@@ -143,9 +113,88 @@ def execute(ctx: Ctx, name: str, args: dict) -> Any:
 
 # ============================================================ 가짜 모드 (규칙 기반 플래너)
 
-BOOK_RE = re.compile(r"예약|방문|접수|일정|스케줄|출장|기사")
-BOOK_LIST_RE = re.compile(r"(예약|접수).*(확인|조회|내역|언제)|내\s*예약")
-SMALLTALK_RE = re.compile(r"^(안녕|하이|hi|hello|감사|고마|ㄱㅅ|ㅎㅇ|네|넵|알겠|좋아요|수고)", re.I)
+SMALLTALK_RE = re.compile(
+    r"^(?:안녕(?:하세요)?|하이|hi|hello|감사(?:합니다|해요)?|고마워요|고맙습니다|ㄱㅅ|ㅎㅇ|네|넵|예|"
+    r"알겠습니다|좋아요|수고(?:하세요|하셨습니다)?)[\s.!?~]*$", re.I,
+)
+MANUAL_QUERY_RE = re.compile(
+    r"제품|모델(?:명|번호)?|매뉴얼|설명서|보일러|세탁기|냉장고|에어컨|공유기|치과|"
+    r"사용법|사용 방법|작동|조작|설치|연결|와이.?파이|온수|난방|온도|에러|오류|고장|코드|"
+    r"표시등|램프|버튼|점검|수리|\ba\s*/?\s*s\b|보증|비용|가격|요금|환불|교환|해지|"
+    r"정책|운영시간|영업시간|관리|청소|필터|예약|변경|취소", re.I,
+)
+FOLLOWUP_RE = re.compile(r"그럼|그거|그건|이거|이건|아까|방금|더 자세히|더 설명|그 방법|그 내용")
+ISSUE_RE = re.compile(r"오류|에러|고장|문제|작동하지 않|안\s?(?:돼|되|나오|켜지|작동)|전원이|물이 안|온수가 안")
+VAGUE_SUPPORT_RE = re.compile(r"도와줘|도와주세요|알려줘|알려주세요|어떻게 해야|어떻게 해|해결해|안\s?(?:돼|되|나오|켜지)|잘 안|문제가 있어|문제 생겼|고장 난 것 같")
+DETAIL_RE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]{1,5}[- ]?\d{1,5}(?!\d)|(?<!\d)\d{2,4}(?!\d)|모델(?:명|번호)?\s*[:은는이가]?\s*\S+", re.I)
+
+
+def _is_smalltalk(text: str) -> bool:
+    return bool(SMALLTALK_RE.fullmatch(text.strip()))
+
+
+def _needs_manual_search(text: str, history: list[dict] | None = None) -> bool:
+    if MANUAL_QUERY_RE.search(text or "") or VAGUE_SUPPORT_RE.search(text or ""):
+        return True
+    if FOLLOWUP_RE.search(text or ""):
+        recent = (history or [])[-6:]
+        previous_answers = [m.get("content", "") for m in recent if m.get("role") == "assistant"]
+        previous_user = [m.get("content", "") for m in recent if m.get("role") == "user"]
+        return any(MANUAL_QUERY_RE.search(answer) for answer in previous_answers) or any(
+            MANUAL_QUERY_RE.search(question or "") for question in previous_user)
+    return False
+
+
+def _pending_rag_question(conv_id: int) -> str | None:
+    """직전 응답에서 추가 정보를 물었는지 확인하고, 원 질문을 돌려준다."""
+    assistant = db.one("SELECT id, trace FROM messages WHERE conversation_id = ? AND role = 'assistant' ORDER BY id DESC LIMIT 1",
+                       (conv_id,))
+    if not assistant:
+        return None
+    clarifications = [t for t in db.jload(assistant.get("trace"), []) if t.get("tool") == "clarify"]
+    if not clarifications:
+        return None
+    args = clarifications[-1].get("args") or {}
+    if args.get("query"):
+        return str(args["query"])
+    if args.get("image_description"):
+        return f"첨부 이미지 분석: {args['image_description']}"
+    user = db.one("SELECT content FROM messages WHERE conversation_id = ? AND role = 'user' AND id < ? ORDER BY id DESC LIMIT 1",
+                  (conv_id, assistant["id"]))
+    return (user or {}).get("content") or None
+
+
+def _weak_or_ambiguous_search(ctx: Ctx, query: str) -> bool:
+    threshold = config.get()["rag"].get("clarify_score", 0.35)
+    if not ctx.sources or max((float(s.get("score") or 0) for s in ctx.sources), default=0) < threshold:
+        return True
+    compact = re.sub(r"\s+", "", query)
+    return bool(ISSUE_RE.search(query) and not DETAIL_RE.search(query) and len(compact) <= 24)
+
+
+def _clarification_reply(ctx: Ctx, query: str, *, already_clarified: bool = False) -> str:
+    if already_clarified:
+        return ctx.company.get("fallback_message") or "아직 등록된 안내에서 정확한 답을 찾지 못했습니다. 상담원에게 문의해 주세요."
+    if ISSUE_RE.search(query) and not DETAIL_RE.search(query):
+        question = "어떤 제품인지, 화면에 표시된 오류 코드와 문제가 발생하는 상황을 알려주시겠어요?"
+    elif not DETAIL_RE.search(query):
+        question = "어떤 제품이나 서비스에 관한 질문인지, 모델명이나 현재 상황을 조금 더 알려주시겠어요?"
+    else:
+        question = "정확한 안내를 위해 문제가 발생한 상황이나 확인하신 내용을 조금만 더 설명해 주시겠어요?"
+    ctx.trace.append({"tool": "clarify", "label": "추가 정보 확인", "args": {"query": query}, "ok": True,
+                      "ms": 0, "summary": question})
+    return question
+
+
+def _image_is_relevant(ctx: Ctx) -> bool:
+    """Use the company's own manuals to determine whether an uploaded image is in scope."""
+    if not ctx.image_desc:
+        return False
+    if "search_manual" in enabled_tools(ctx.company):
+        execute(ctx, "search_manual", {"query": f"{ctx.text} {ctx.image_desc}".strip()})
+        if ctx.sources and max(float(s.get("score") or 0) for s in ctx.sources) >= config.get()["rag"].get("clarify_score", 0.35):
+            return True
+    return False
 
 
 def _fake_plan(ctx: Ctx) -> None:
@@ -153,22 +202,11 @@ def _fake_plan(ctx: Ctx) -> None:
     text = ctx.text.strip()
     if ctx.image and "analyze_image" in tools:
         execute(ctx, "analyze_image", {"question": text})
-    if BOOK_RE.search(text) and "create_booking" in tools:
-        if BOOK_LIST_RE.search(text):
-            execute(ctx, "list_my_bookings", {})
-            return
-        date, tm = booking.parse_datetime(text)
-        if date and tm:
-            execute(ctx, "create_booking", {"slot_at": f"{date} {tm}", "note": text[:100]})
-        else:
-            execute(ctx, "check_available_slots", {"date": date} if date else {})
-        return
-    if not ctx.image and len(text) <= 15 and SMALLTALK_RE.search(text):
-        ctx.trace.append({"tool": "llm_direct", "label": TOOL_LABELS["llm_direct"], "args": {}, "ok": True,
-                          "ms": 0, "summary": "도구 없이 응답"})
-        return
-    if text and "search_manual" in tools:
+    if text and "search_manual" in tools and _needs_manual_search(text):
         execute(ctx, "search_manual", {"query": text})
+    if not any(t["tool"] == "search_manual" for t in ctx.trace):
+        ctx.trace.append({"tool": "llm_direct", "label": TOOL_LABELS["llm_direct"], "args": {}, "ok": True,
+                          "ms": 0, "summary": "일반 대화 경로"})
 
 
 def _fake_answer(ctx: Ctx) -> str:
@@ -181,30 +219,6 @@ def _fake_answer(ctx: Ctx) -> str:
         parts.append(f"첨부하신 이미지를 확인했습니다.\n> {ctx.image_desc}")
     elif ctx.image:
         parts.append("이미지 인식 기능을 사용하지 않는 업체라 첨부 이미지는 분석하지 못했습니다.")
-    if "check_available_slots" in last:
-        slots = booking.available_slots(c, ctx.args["check_available_slots"].get("date"))
-        if slots:
-            lines = [f"- {booking.label(v[0])[:-6]} : " + ", ".join(s[11:] for s in v[:6]) for v in slots.values()]
-            parts.append("예약 가능한 시간은 다음과 같습니다.\n" + "\n".join(lines[:4])
-                         + "\n\n원하시는 날짜와 시간을 말씀해 주세요. (예: \"내일 오후 3시 예약해 주세요\")")
-        else:
-            parts.append(f"죄송합니다. 요청하신 날짜에는 예약 가능한 시간이 없습니다. 전화({c['phone']})로 문의해 주세요.")
-    if "create_booking" in last:
-        r = last["create_booking"] if isinstance(last["create_booking"], dict) else {}
-        if r.get("ok"):
-            parts.append(f"✅ {booking.label(r['slot_at'])} 로 예약되었습니다. (예약번호 #{r['booking_id']})\n"
-                         f"변경·취소는 {c['phone']} 로 연락 주세요.")
-        else:
-            alt = ", ".join(booking.label(s) for s in r.get("alternatives", [])[:4])
-            parts.append(f"{r.get('reason', '예약하지 못했습니다.')}" + (f"\n가능한 시간: {alt}" if alt else ""))
-    if "list_my_bookings" in last:
-        rows = booking.my_bookings(c, ctx.customer)
-        if rows:
-            st = {"booked": "예약", "done": "완료", "canceled": "취소"}
-            parts.append("고객님의 예약 내역입니다.\n" + "\n".join(
-                f"- #{r['id']} {booking.label(r['slot_at'])} [{st.get(r['status'], r['status'])}]" for r in rows))
-        else:
-            parts.append("등록된 예약이 없습니다.")
     if "search_manual" in last:
         if ctx.sources:
             top = ctx.sources[0]
@@ -215,8 +229,6 @@ def _fake_answer(ctx: Ctx) -> str:
             parts.append(c.get("fallback_message") or "죄송합니다. 문의하신 내용은 상담원 확인이 필요합니다.")
     if "llm_direct" in last:
         parts.append("네, 무엇을 도와드릴까요? 궁금하신 점을 편하게 말씀해 주세요.")
-    if BOOK_RE.search(ctx.text) and "create_booking" not in enabled_tools(c):
-        parts.append(f"이 업체는 채팅 예약을 지원하지 않습니다. 전화({c['phone']})로 예약해 주세요.")
     if not parts:
         parts.append(c.get("fallback_message") or "죄송합니다. 다시 한 번 말씀해 주시겠어요?")
     return "\n\n".join(parts) + "\n\n(가짜 AI 모드 응답 — 실제 모델 연결 시 자연스러운 문장으로 생성됩니다)"
@@ -224,7 +236,7 @@ def _fake_answer(ctx: Ctx) -> str:
 
 # ============================================================ 실제 모드 (LLM tool calling)
 
-def _system_prompt(c: dict) -> str:
+def _system_prompt(c: dict, *, image_attached: bool = False) -> str:
     wd = "월화수목금토일"
     closed = ", ".join(wd[i] for i in db.jload(c.get("closed_days"), []))
     from datetime import timedelta
@@ -232,7 +244,7 @@ def _system_prompt(c: dict) -> str:
     names = ["오늘", "내일", "모레"]
     dates = ", ".join(f"{names[i] if i < 3 else ''}{(today + timedelta(days=i)).strftime('%Y-%m-%d')}({wd[(today + timedelta(days=i)).weekday()]})"
                       for i in range(7))
-    return f"""너는 '{c['name']}'({c.get('category') or ''})의 고객 상담 챗봇이다.
+    prompt = f"""너는 '{c['name']}'({c.get('category') or ''})의 고객 상담 챗봇이다.
 오늘은 {datetime.now().strftime('%Y-%m-%d %H:%M')} ({wd[datetime.now().weekday()]}요일)이다.
 날짜표: {dates}
 
@@ -245,32 +257,75 @@ def _system_prompt(c: dict) -> str:
 {c.get('persona') or '친절하고 간결하게 답한다.'}
 
 [규칙]
-1. 업체 고유 정보(제품, 오류, 정책, 가격 등)는 반드시 search_manual 로 찾은 내용만 근거로 답한다. 지어내지 않는다.
-2. 이미지가 첨부되면 analyze_image 로 먼저 확인한다.
-3. 예약: 고객이 날짜와 시간을 모두 말했으면 바로 create_booking 을 호출한다(날짜는 날짜표 기준). 시간이 정해지지 않았으면 check_available_slots 로 빈 시간을 알려 준다.
-   create_booking 결과가 ok:true 일 때만 "예약되었습니다" 라고 말한다. 실패하면 대안 시간을 안내한다.
-4. 찾지 못하면 다음 문장으로 안내한다: "{c.get('fallback_message') or '상담원 확인이 필요합니다.'}"
-5. 한국어로, 3~6문장 이내로 답한다."""
+1. 인사, 잡담, 일반 지식 질문에는 도구 없이 바로 답한다. 업체 정보가 필요하지 않은 질문에 매뉴얼 검색을 하지 않는다.
+2. 이 업체의 제품, 서비스, 사용법, 오류, 정책, 가격, 운영 정보가 질문의 핵심이면 search_manual을 호출하고 검색 근거에 맞춰 답한다. 검색 결과에 없는 사실은 추측하지 않는다.
+3. 검색 결과가 없거나 질문에 답할 근거가 부족하면 다음 안내를 사용한다: "{c.get('fallback_message') or '상담원 확인이 필요합니다.'}"
+4. 이미지 분석 결과는 눈에 보이는 대상과 불확실한 추정을 구분한다. 이미지에 없는 세부 사항을 단정하지 않는다.
+5. 절차는 읽기 쉬운 순서로 안내하고, 사용자의 언어에 맞춰 자연스럽고 충분한 설명을 제공한다. 불필요한 반복과 도구·모델·내부 처리 언급은 피한다.
+6. 예약 생성·조회는 아직 지원하지 않는다. 예약 요청에는 업체 연락처를 안내한다."""
+    if image_attached:
+        return prompt + """
+
+[현재 요청은 이미지 상담]
+이번 답변은 방금 첨부된 이미지를 중심으로 한다. 최근 대화는 사용자가 현재 메시지에서 이전 내용을 가리키거나 이미지와 직접 관련될 때만 참고하고, 무관한 이전 주제로 답변을 돌리지 않는다.
+이미지 분석 결과에 보이는 내용을 먼저 설명한다. 사용자가 별도 질문을 쓰지 않았다면 이미지의 주요 대상을 1~2문장으로 묘사하되, 최근 대화가 사진의 맥락을 분명히 설명하면 그 연결도 반영한다.
+분석 결과가 이미지와 관련 없거나 비어 있으면 추측하지 말고 분석이 어려웠다고 짧게 알린다."""
+    return prompt
 
 
 def _llm_run(ctx: Ctx, history: list[dict]) -> str:
-    tools = [TOOL_SCHEMAS[n] for n in enabled_tools(ctx.company) if n != "analyze_image" or ctx.image]
-    user_text = ctx.text or "(이미지만 보냄)"
+    enabled = enabled_tools(ctx.company)
     if ctx.image:
-        user_text += "\n[고객이 이미지를 첨부함 — analyze_image 로 확인 가능]"
-    messages: list[dict] = [{"role": "system", "content": _system_prompt(ctx.company)}, *history,
+        if "analyze_image" not in enabled:
+            ctx.trace.append({"tool": "analyze_image", "label": "이미지 인식 비활성화", "args": {},
+                              "ok": False, "ms": 0, "summary": "업체 설정에서 이미지 인식이 꺼져 있음"})
+            return "이 업체는 이미지 인식을 사용하지 않아 첨부된 사진을 확인할 수 없습니다. 업체에 문의해 주세요."
+        execute(ctx, "analyze_image", {"question": ctx.text or "이미지에 무엇이 보이는지 한국어로 간단히 설명해 주세요."})
+        if not ctx.image_desc:
+            return "첨부된 이미지를 분석하지 못했습니다. 다른 사진으로 다시 시도해 주세요."
+        ctx.image_relevant = _image_is_relevant(ctx)
+        if not ctx.image_relevant:
+            ctx.trace.append({"tool": "clarify", "label": "업체 문의 범위 확인",
+                              "args": {"query": ctx.text, "image_description": ctx.image_desc}, "ok": True,
+                              "ms": 0, "summary": "이미지가 업체 매뉴얼과 관련 있는지 확인되지 않음"})
+            return ("사진은 확인했지만 이 업체의 제품이나 서비스와 관련된 내용인지는 찾지 못했습니다. "
+                    "어떤 제품·서비스에 관한 문의인지, 사진에서 확인이 필요한 점을 함께 알려주시겠어요?")
+    pending_question = _pending_rag_question(ctx.conv_id)
+    retrieval_query = f"{pending_question}\n추가 정보: {ctx.text}" if pending_question else ctx.text
+    if pending_question:
+        if "search_manual" not in enabled:
+            return ctx.company.get("fallback_message") or "매뉴얼 검색을 사용할 수 없어 안내를 찾지 못했습니다. 상담원에게 문의해 주세요."
+        result = execute(ctx, "search_manual", {"query": retrieval_query})
+        if _weak_or_ambiguous_search(ctx, retrieval_query):
+            return _clarification_reply(ctx, retrieval_query, already_clarified=True)
+    tools = ([TOOL_SCHEMAS["search_manual"]]
+             if "search_manual" in enabled and not pending_question and not ctx.image and not _is_smalltalk(ctx.text) else [])
+    user_text = ctx.text or "(이미지만 보냄)"
+    if pending_question:
+        user_text = (f"이전 문의: {pending_question}\n추가로 알려준 내용: {ctx.text}\n"
+                     "이 정보를 합쳐 매뉴얼 근거로 답변해 주세요.")
+        user_text += "\n\n[관련 매뉴얼 검색 결과]\n" + json.dumps(result, ensure_ascii=False)[:4000]
+    if ctx.image:
+        user_text += "\n\n[현재 첨부 이미지 분석 결과]\n" + ctx.image_desc
+        if "search_manual" in ctx.results:
+            user_text += "\n\n[업체 매뉴얼 관련성 검색 결과]\n" + json.dumps(ctx.results["search_manual"], ensure_ascii=False)[:4000]
+    # 이미지가 중심이 되도록 최근 대화만 남기고, 시스템 지침에 따라 관련 맥락만 활용한다.
+    relevant_history = [] if pending_question else (history[-4:] if ctx.image else history)
+    messages: list[dict] = [{"role": "system", "content": _system_prompt(ctx.company, image_attached=bool(ctx.image))}, *relevant_history,
                             {"role": "user", "content": user_text}]
     for _ in range(config.get()["ai"]["max_tool_rounds"]):
         msg = ai.chat(messages, tools=tools or None, company_id=ctx.company["id"], tool_tag="agent")
         calls = msg.get("tool_calls") or []
-        if (not calls and not ctx.trace and "search_manual" in enabled_tools(ctx.company)
-                and ctx.text and not SMALLTALK_RE.search(ctx.text.strip())):
-            # 안전장치: 소형 모델이 검색 없이 답하려 하면 매뉴얼 검색을 한 번 강제하고 다시 답하게 한다
+        if (not calls and not any(t["tool"] == "search_manual" for t in ctx.trace)
+                and "search_manual" in enabled and _needs_manual_search(ctx.text, history)):
+            # 업체 지식이 필요한 질문인데 모델이 검색을 생략하면 한 번 검색해 답변 근거로 제공한다.
             result = execute(ctx, "search_manual", {"query": ctx.text})
+            if _weak_or_ambiguous_search(ctx, ctx.text):
+                return _clarification_reply(ctx, ctx.text)
             ctx.trace[-1]["label"] += " (자동)"
-            messages.append({"role": "user", "content": "[시스템: 매뉴얼 검색 결과]\n"
+            messages.append({"role": "user", "content": "[업체 매뉴얼 검색 결과]\n"
                              + json.dumps(result, ensure_ascii=False)[:4000]
-                             + "\n위 검색 결과를 근거로 고객 질문에 다시 답하라."})
+                             + "\n검색 결과를 근거로 답하라. 근거가 부족하면 업체의 안내 문구를 사용하라."})
             continue
         if not calls:
             if not ctx.trace:
@@ -285,6 +340,8 @@ def _llm_run(ctx: Ctx, history: list[dict]) -> str:
             except ValueError:
                 args = {}
             result = execute(ctx, fn["name"], args)
+            if fn["name"] == "search_manual" and _weak_or_ambiguous_search(ctx, args.get("query") or ctx.text):
+                return _clarification_reply(ctx, args.get("query") or ctx.text)
             messages.append({"role": "tool", "tool_call_id": call.get("id", fn["name"]),
                              "content": json.dumps(result, ensure_ascii=False)[:4000]})
     msg = ai.chat(messages, company_id=ctx.company["id"], tool_tag="agent-final")
@@ -303,8 +360,10 @@ def respond(company: dict, customer: dict, conv_id: int, text: str, image: Path 
                     tokens_in=audit.approx_tokens(text) + 300, tokens_out=audit.approx_tokens(content),
                     latency_ms=int((time.perf_counter() - t0) * 1000) + 3)
     else:
-        rows = db.all("""SELECT role, content FROM messages WHERE conversation_id = ? AND content IS NOT NULL
-                         ORDER BY id DESC LIMIT 8""", (conv_id,))
+        rows = db.all("""SELECT role, content FROM messages
+                         WHERE conversation_id = ? AND content IS NOT NULL
+                           AND id < (SELECT MAX(id) FROM messages WHERE conversation_id = ? AND role = 'user')
+                         ORDER BY id DESC LIMIT 8""", (conv_id, conv_id))
         history = [{"role": r["role"], "content": r["content"]} for r in reversed(rows)]
         try:
             content = _llm_run(ctx, history)

@@ -55,6 +55,7 @@ rag:
   neighbor_window: 1          # 검색된 청크의 앞뒤 몇 개를 LLM 근거에 붙일지 (0 = 끔). 항목이 청크 경계에서 잘려도 내용을 함께 전달
   vector_weight: 0.5          # 하이브리드 검색: 벡터(의미) 비중. 나머지는 키워드(글자 n-gram·코드) 비중
   min_score: 0.25             # 이 점수 미만이면 '관련 매뉴얼 없음' 으로 처리. evals/run_rag.py 결과로 정함 (bge-m3 기준)
+  clarify_score: 0.35         # 이 점수보다 낮으면 바로 답하지 않고 추가 정보를 확인
 
 booking:
   days_ahead: 7               # 예약 가능한 날짜 범위

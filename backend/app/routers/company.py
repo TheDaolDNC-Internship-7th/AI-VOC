@@ -40,7 +40,6 @@ def get_me(u: dict = Depends(manager)):
     c["tool_catalog"] = [
         {"key": "search_manual", "label": "매뉴얼 검색 (RAG)", "desc": "등록한 지식에서 답을 찾아 응답"},
         {"key": "analyze_image", "label": "이미지 인식", "desc": "고객이 보낸 사진을 비전 모델로 분석"},
-        {"key": "booking", "label": "일정 예약", "desc": "빈 시간 조회·예약 생성·예약 조회"},
     ]
     return c
 
