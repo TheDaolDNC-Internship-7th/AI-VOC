@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from . import config, db, seed
 from .routers import admin, auth, company, customer
-from .services import ai, audit
+from .services import ai, audit, rag
 
 log = logging.getLogger("voc")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -30,6 +30,8 @@ def startup() -> None:
     db.init()
     if seed.ensure():
         log.info("데모 데이터를 만들었습니다.")
+    if n := rag.fail_interrupted():
+        log.warning("처리 중에 중단된 지식 문서 %d건을 오류로 표시했습니다.", n)
     log.info("AI 모드: %s, 임베딩: %s", ai.mode(), config.get()["embedding"]["mode"])
 
 
