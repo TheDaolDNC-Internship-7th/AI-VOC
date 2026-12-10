@@ -258,6 +258,11 @@ table.tbl { width: 100%; border-collapse: separate; border-spacing: 0; backgroun
 .typing-dots i { width: 7px; height: 7px; border-radius: 50%; background: #a5a9c0; animation: dot 1.2s infinite ease-in-out; }
 .typing-dots i:nth-child(2) { animation-delay: .15s; }
 .typing-dots i:nth-child(3) { animation-delay: .3s; }
+/* 답변 대기 단계: 점 3개 + 현재 단계 + 경과 시간 (components/AnswerProgress) */
+.answer-wait { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 9px 15px; color: var(--text-2); font-size: 13.5px; }
+.answer-wait .typing-dots { padding: 0; }
+.answer-wait .wait-time { color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.answer-wait .wait-hint { flex-basis: 100%; color: var(--text-3); font-size: 12px; }
 
 /* ---------- 모달 / 토스트 / 안내 ---------- */
 .modal-bg { position: fixed; inset: 0; background: rgba(15, 17, 40, .42); backdrop-filter: blur(3px); display: grid; place-items: center; z-index: 50; animation: fade .18s ease both; }

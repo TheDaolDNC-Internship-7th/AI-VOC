@@ -8,6 +8,7 @@ import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from .. import config, db
@@ -109,7 +110,7 @@ def delete_conversation(cid: int, u: dict = Depends(customer)):
 
 @router.post("/conversations/{cid}/messages")
 async def send(cid: int, text: str = Form(""), image: UploadFile | None = File(default=None),
-               u: dict = Depends(customer)):
+               request_id: str = Form(""), u: dict = Depends(customer)):
     v = _my_conv(cid, u)
     company = db.one("SELECT * FROM companies WHERE id = ?", (v["company_id"],))
     if company["status"] != "active":
@@ -133,7 +134,7 @@ async def send(cid: int, text: str = Form(""), image: UploadFile | None = File(d
         db.update("conversations", cid, {"title": text[:30]})
     t0 = time.perf_counter()
     try:
-        r = agent.respond(company, u, cid, text, img_path)
+        r = await run_in_threadpool(agent.respond, company, u, cid, text, img_path, progress_id=request_id)  # 다른 요청(준비 단계 조회 등)이 막히지 않게 스레드에서 실행
     except Exception as e:  # noqa: BLE001
         audit.log("chat.message", user=u, target=f"company:{company['id']}", result="fail", detail=str(e))
         r = {"content": "일시적인 오류로 답변하지 못했습니다. 잠시 후 다시 시도해 주세요.", "trace": [], "sources": [],

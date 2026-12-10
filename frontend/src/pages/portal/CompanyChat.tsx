@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import type { Message } from '../../api/types'
 import type { Account } from '../../components/AccountMenu'
+import { AnswerWaiting, useAnswerProgress } from '../../components/AnswerProgress'
 import PromptBox from '../../components/PromptBox'
 import { Icon, useToast } from '../../components/ui'
 import { go } from '../../lib/router'
@@ -38,6 +39,7 @@ export default function CompanyChat({ companyId, convId, companies, account, onS
   })
   const [image, setImage] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
+  const prog = useAnswerProgress()  // 답변 대기 단계 (질문 이해 → 매뉴얼 검색 → 답변 작성)
   const [missing, setMissing] = useState(false)
   const bodyRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -67,6 +69,7 @@ export default function CompanyChat({ companyId, convId, companies, account, onS
     const fd = new FormData()
     fd.append('text', t)
     if (image) fd.append('image', image)
+    fd.append('request_id', prog.start())
     // 이전 대화: 고객 말·답변 내용과, 답변이 추가 정보를 물었는지(trace)만 보낸다. 인사말은 빼고 보낸다.
     fd.append('history', JSON.stringify(guestMsgs.map((m) => ({ role: m.role, content: m.content, ...(m.role === 'assistant' ? { trace: m.trace } : {}) }))))
     setPending([mine])
@@ -75,7 +78,7 @@ export default function CompanyChat({ companyId, convId, companies, account, onS
       const reply = await api.post<Message>(`/api/public/companies/${companyId}/chat`, fd)
       const next = [...guestMsgs, mine, { ...reply, id: -Date.now() - 1, created_at: nowTs() }]
       setGuestMsgs(next); saveGuest(companyId, next); setPending([])
-    } catch (e) { toast((e as Error).message, true); setPending([]); setText(t) } finally { setBusy(false) }
+    } catch (e) { toast((e as Error).message, true); setPending([]); setText(t) } finally { setBusy(false); prog.stop() }
   }
 
   const send = async (override?: string) => {
@@ -85,6 +88,7 @@ export default function CompanyChat({ companyId, convId, companies, account, onS
     const fd = new FormData()
     fd.append('text', t)
     if (image) fd.append('image', image)
+    fd.append('request_id', prog.start())
     setPending([{ id: -Date.now(), role: 'user', content: t, image_url: imageUrl || null, trace: [], sources: [], created_at: nowTs() }])
     setText(''); clearImage(); setBusy(true)
     try {
@@ -94,7 +98,7 @@ export default function CompanyChat({ companyId, convId, companies, account, onS
       onSent()
       if (conv) { setConv(await api.get<Conv>(`/api/customer/conversations/${cid}`)); setPending([]) }
       else go(`/chat/${cid}`)   // 새 상담은 저장된 대화 주소로 옮긴다 (사이드바 대화 기록에 생김)
-    } catch (e) { toast((e as Error).message, true); setPending([]); setText(t) } finally { setBusy(false) }
+    } catch (e) { toast((e as Error).message, true); setPending([]); setText(t) } finally { setBusy(false); prog.stop() }
   }
 
   if (missing) {
@@ -124,7 +128,7 @@ export default function CompanyChat({ companyId, convId, companies, account, onS
           <div className="inline-note">내부 상담입니다. 업체 상담 현황에 '내부'로 표시되고 대화 수 통계에서는 빠집니다.</div>
         )}
         <MessageList messages={messages} companyName={name} />
-        {busy && <div className="msg"><div className="bubble typing-dots" aria-label="답변 준비 중"><i /><i /><i /></div></div>}
+        {busy && <AnswerWaiting stage={prog.stage} elapsed={prog.elapsed} />}
       </div>
       <div className="conv-input">
         {image && <div className="att-chip"><img src={imageUrl} alt="" /><span className="ellipsis">{image.name}</span><button className="icon-btn xs" aria-label="첨부 빼기" onClick={clearImage}><Icon name="x" size={14} /></button></div>}

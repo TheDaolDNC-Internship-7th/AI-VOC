@@ -7,6 +7,7 @@ import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from .. import config, db
@@ -271,7 +272,7 @@ def conversation_messages(cid: int, u: dict = Depends(manager)):
 
 @router.post("/test-chat")
 async def test_chat(text: str = Form(""), history: str = Form("[]"), image: UploadFile | None = File(default=None),
-                    u: dict = Depends(manager)):
+                    request_id: str = Form(""), u: dict = Depends(manager)):
     """현재 저장된 업체 설정으로 실제 상담 에이전트를 돌려 본다. 대화·메시지는 DB에 저장하지 않는다.
     history: 이번 메시지 이전 대화 JSON [{role, content, trace}] (화면이 들고 있다가 매번 보낸다).
     업체 상태(승인 대기 등)와 상관없이 테스트할 수 있다."""
@@ -294,7 +295,8 @@ async def test_chat(text: str = Form(""), history: str = Form("[]"), image: Uplo
         raise HTTPException(400, "메시지를 입력하세요.")
     t0 = time.perf_counter()
     try:
-        r = agent.respond(company, u, 0, text, img_path, history=past)
+        r = await run_in_threadpool(agent.respond, company, u, 0, text, img_path, history=past,
+                                    progress_id=request_id)  # 다른 요청(준비 단계 조회 등)이 막히지 않게 스레드에서 실행
     except Exception as e:  # noqa: BLE001
         audit.log("chat.test", user=u, target=f"company:{company['id']}", result="fail", detail=str(e))
         r = {"content": "일시적인 오류로 답변하지 못했습니다.", "trace": [], "sources": [],

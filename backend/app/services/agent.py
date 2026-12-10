@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .. import config, db
-from . import ai, audit, rag
+from . import ai, audit, progress, rag
 
 # 업체 설정 키 → 실제 도구 이름
 TOOL_GROUPS = {
@@ -61,6 +61,7 @@ class Ctx:
     def __init__(self, company: dict, customer: dict, conv_id: int | None, text: str, image: Path | None):
         self.company, self.customer, self.conv_id = company, customer, conv_id  # conv_id None = 비회원(저장 안 함)
         self.pending_question: str | None = None  # 직전 답변에서 추가 정보를 물었다면 그 원 질문
+        self.progress_id: str | None = None        # 화면에 보여 줄 준비 단계 id (services/progress)
         self.text, self.image = text, image
         self.trace: list[dict] = []
         self.sources: list[dict] = []
@@ -82,6 +83,10 @@ def execute(ctx: Ctx, name: str, args: dict) -> Any:
     """도구 실행 + trace 기록. 결과는 LLM 에게 줄 수 있는 JSON 직렬화 가능 값."""
     t0 = time.perf_counter()
     ok, result = True, None
+    if name == "search_manual":
+        progress.set(ctx.progress_id, progress.SEARCH)
+    elif name == "analyze_image" and ctx.image:
+        progress.set(ctx.progress_id, progress.IMAGE)
     try:
         if name not in enabled_tools(ctx.company):
             result = {"error": f"이 업체는 '{TOOL_LABELS.get(name, name)}' 도구를 사용하지 않습니다."}
@@ -331,7 +336,9 @@ def _llm_run(ctx: Ctx, history: list[dict]) -> str:
     relevant_history = [] if pending_question else (history[-4:] if ctx.image else history)
     messages: list[dict] = [{"role": "system", "content": _system_prompt(ctx.company, image_attached=bool(ctx.image))}, *relevant_history,
                             {"role": "user", "content": user_text}]
-    for _ in range(config.get()["ai"]["max_tool_rounds"]):
+    for i in range(config.get()["ai"]["max_tool_rounds"]):
+        # 첫 호출은 질문 판단(도구 선택), 도구 결과를 받은 뒤의 호출은 사실상 답변 작성
+        progress.set(ctx.progress_id, progress.UNDERSTAND if i == 0 and not ctx.trace else progress.WRITE)
         msg = ai.chat(messages, tools=tools or None, company_id=ctx.company["id"], tool_tag="agent")
         calls = msg.get("tool_calls") or []
         if (not calls and not any(t["tool"] == "search_manual" for t in ctx.trace)
@@ -362,6 +369,7 @@ def _llm_run(ctx: Ctx, history: list[dict]) -> str:
                 return _clarification_reply(ctx, args.get("query") or ctx.text)
             messages.append({"role": "tool", "tool_call_id": call.get("id", fn["name"]),
                              "content": json.dumps(result, ensure_ascii=False)[:4000]})
+    progress.set(ctx.progress_id, progress.WRITE)
     msg = ai.chat(messages, company_id=ctx.company["id"], tool_tag="agent-final")
     return msg.get("content") or ""
 
@@ -369,12 +377,23 @@ def _llm_run(ctx: Ctx, history: list[dict]) -> str:
 # ============================================================ 진입점
 
 def respond(company: dict, customer: dict, conv_id: int | None, text: str, image: Path | None,
-            history: list[dict] | None = None) -> dict:
+            history: list[dict] | None = None, progress_id: str | None = None) -> dict:
     """이전 대화를 어디서 읽을지:
     - history 없음: 저장된 대화(conv_id)에서 읽는다 (고객·업체 사용자 상담).
     - history 있음: 화면이 보낸 이전 대화를 쓴다, 오래된 순 [{role, content, trace?}], 이번 메시지 제외.
-      비회원 상담(conv_id=None)과 업체 '종합 테스트'(conv_id=0)가 쓰며 DB에 저장하지 않는다."""
+      비회원 상담(conv_id=None)과 업체 '종합 테스트'(conv_id=0)가 쓰며 DB에 저장하지 않는다.
+    progress_id: 화면이 답을 기다리며 준비 단계를 읽을 id (없으면 기록 안 함)."""
+    try:
+        return _respond(company, customer, conv_id, text, image, history, progress_id)
+    finally:
+        progress.done(progress_id)
+
+
+def _respond(company: dict, customer: dict, conv_id: int | None, text: str, image: Path | None,
+             history: list[dict] | None, progress_id: str | None) -> dict:
     ctx = Ctx(company, customer, conv_id, text, image)
+    ctx.progress_id = progress_id
+    progress.set(progress_id, progress.UNDERSTAND)
     t0 = time.perf_counter()
     if ai.mode() == "fake":
         _fake_plan(ctx)
