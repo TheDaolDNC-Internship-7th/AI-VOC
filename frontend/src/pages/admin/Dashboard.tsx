@@ -86,7 +86,7 @@ export default function Dashboard() {
             <HBars rows={d.by_company.map((c) => ({ label: c.name, value: c.calls }))} unit="회" />
           </div>
           <div className="card">
-            <div className="card-title">최근 오류·경고<span className="right"><a onClick={() => go('/admin/logs')} style={{ cursor: 'pointer' }}>더보기 ›</a></span></div>
+            <div className="card-title">최근 오류·경고<span className="right"><a onClick={() => go('/manage/admin/logs')} style={{ cursor: 'pointer' }}>더보기 ›</a></span></div>
             {d.recent_errors.length ? d.recent_errors.map((e, i) => (
               <div key={i} className="row small" style={{ padding: '6px 0', borderBottom: '1px solid var(--border)' }}>
                 <Badge tone={e.level === 'ERROR' ? 'err' : 'warn'}>{e.level}</Badge>

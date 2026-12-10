@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api/client'
 import type { Role, User } from '../api/types'
-import { useToast } from '../components/ui'
+import { Modal, useToast } from './ui'
 
 const ROLES: { role: Role; title: string; desc: string }[] = [
-  { role: 'admin', title: '시스템 관리자', desc: '모델 사용 현황 대시보드, 오류·감사 로그, 업체·사용자 CRM' },
-  { role: 'company', title: '업체', desc: '업체 정보, 매뉴얼(지식) 등록, 인사 메시지·상담 방식·사용 도구 설정' },
-  { role: 'customer', title: '일반 사용자 (고객)', desc: '상담할 업체를 골라 그 업체 설정대로 동작하는 AI 상담 채팅' },
+  { role: 'customer', title: '일반 사용자 (고객)', desc: '상담 내용이 저장되고 왼쪽 대화 기록에서 다시 볼 수 있습니다.' },
+  { role: 'company', title: '업체 관리자', desc: '오른쪽 위 메뉴에서 업체 설정·지식 등록·API 등록 화면으로 들어갑니다.' },
+  { role: 'admin', title: '시스템 관리자', desc: '오른쪽 위 메뉴에서 모델 사용 현황·로그·CRM 화면으로 들어갑니다.' },
 ]
 
-export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
+// 프로토타입 로그인: 비밀번호 없이 데모 계정을 고른다 (본 개발에서 이메일·비밀번호로 교체).
+export default function LoginModal({ onLogin, onClose, reason }: { onLogin: (u: User) => void; onClose: () => void; reason?: string }) {
   const [users, setUsers] = useState<User[]>([])
   const toast = useToast()
   useEffect(() => { api.get<User[]>('/api/auth/demo-users').then(setUsers).catch((e) => toast(e.message, true)) }, [toast])
@@ -19,16 +20,13 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
   }
 
   return (
-    <>
-      <div className="login-hero">
-        <h1>AI VOC 상담 플랫폼</h1>
-        <p>여러 업체가 등록하고, 업체마다 설정한 매뉴얼·말투·도구대로 동작하는 AI 고객 상담 서비스 (프로토타입)</p>
-      </div>
-      <div className="grid g-3">
+    <Modal title="로그인" onClose={onClose}>
+      {reason && <div className="notice">{reason}</div>}
+      <div className="login-roles">
         {ROLES.map((r) => (
-          <div className="card role-card" key={r.role}>
+          <div className="login-role" key={r.role}>
             <h3>{r.title}</h3>
-            <div className="desc">{r.desc}</div>
+            <div className="small muted">{r.desc}</div>
             {users.filter((u) => u.role === r.role).map((u) => (
               <button key={u.id} className="acct" onClick={() => login(u.id)} disabled={u.status !== 'active'}>
                 <span className="avatar">{u.name[0]}</span>
@@ -39,6 +37,6 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
         ))}
       </div>
       <p className="small muted mt-16">※ 프로토타입은 비밀번호 없이 데모 계정으로 로그인합니다.</p>
-    </>
+    </Modal>
   )
 }

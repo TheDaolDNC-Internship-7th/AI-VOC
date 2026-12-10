@@ -21,7 +21,7 @@
 ### 현재 코드 (2026-12-09 · `dev` `176d11b` — PR #3 백그라운드 등록, #4 청킹·평가, #5 PDF 추출·pgvector 병합 후)
 | 항목 | 내용 |
 |---|---|
-| 프론트엔드 | React 19 + TypeScript + Vite (`frontend/`, 포트 3000, `/api` → 8000 프록시). 화면 10개(SCR-01~10) 동작. 차트는 SVG |
+| 프론트엔드 | React 19 + TypeScript + Vite (`frontend/`, 포트 3000, `/api` → 8000 프록시). 차트는 SVG. **화면 구조 (2026-12-10 와이어프레임)**: 대문 `#/`(`pages/portal/`: 라우팅 AI 채팅·접이식 사이드바·계정 메뉴) → 업체 상담 `#/chat/new/{업체}`·`#/chat/{대화}` → 관리 `#/manage/company/*`·`#/manage/admin/*`(`pages/manage/ManageShell`, 상단 탭). 로그인은 모달. 라우팅 AI는 `lib/routerAgent.ts` 키워드 대역(시안). 비로그인 업체 목록은 `GET /api/public/companies` |
 | 백엔드 | FastAPI + uvicorn (`backend/`, 포트 8000). API 26개 (IF-01~27 대응), 동기 방식, SQL 직접 작성 |
 | DB 연결 | **PostgreSQL** (psycopg 3 + `psycopg_pool` 연결 풀, 1~10개). `backend/app/db.py` — 함수 호출마다 연결을 빌려 쓰고 성공이면 commit, 예외면 rollback. `?` → `%s` 변환으로 프로토타입 SQL 재사용 |
 | 스키마 | 테이블 9개. **정의는 `backend/app/schema.sql` 한 곳**. 백엔드 시작 때 `db.init()`이 실행(`IF NOT EXISTS`, 여러 번 실행해도 안전). 확장(vector, pg_trgm)도 이 파일이 설치해 기존 볼륨에도 적용. `knowledge_chunks`에 `chunk_type`(text/table/image)·`embedding_vector vector(1024)`를 `ADD COLUMN IF NOT EXISTS`로 추가하고, `meta`가 TEXT면 시작 때 JSONB로 바꾼다. 옛 `embedding TEXT` 컬럼은 남아 있지만 쓰지 않음. 마이그레이션 도구 없음 |
