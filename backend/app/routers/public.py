@@ -9,10 +9,11 @@ from collections import defaultdict, deque
 from pathlib import Path
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from .. import config, db
-from ..services import agent, ai, audit
+from ..services import agent, ai, audit, progress
 
 router = APIRouter(prefix="/api/public", tags=["public"])
 
@@ -168,7 +169,7 @@ def _clean_history(raw: str, max_items: int, max_chars: int) -> list[dict]:
 
 @router.post("/companies/{company_id}/chat")
 async def guest_chat(company_id: int, request: Request, text: str = Form(""), history: str = Form("[]"),
-                     image: UploadFile | None = File(default=None)):
+                     image: UploadFile | None = File(default=None), request_id: str = Form("")):
     """비회원 업체 상담. 대화를 저장하지 않는다 — 화면이 이전 대화(history)를 함께 보내고, 답변만 돌려받는다."""
     lim = _limits()
     company = db.one("SELECT * FROM companies WHERE id = ?", (company_id,))
@@ -196,7 +197,8 @@ async def guest_chat(company_id: int, request: Request, text: str = Form(""), hi
 
     t0 = time.perf_counter()
     try:
-        r = agent.respond(company, GUEST, None, text, img_path, history=past)
+        r = await run_in_threadpool(agent.respond, company, GUEST, None, text, img_path, history=past,
+                                    progress_id=request_id)  # 다른 요청(준비 단계 조회 등)이 막히지 않게 스레드에서 실행
     except Exception as e:  # noqa: BLE001
         audit.log("chat.message", user=GUEST, target=f"company:{company['id']}", result="fail", detail=f"비회원 · {e}")
         r = {"content": "일시적인 오류로 답변하지 못했습니다. 잠시 후 다시 시도해 주세요.", "trace": [], "sources": [],
@@ -209,3 +211,12 @@ async def guest_chat(company_id: int, request: Request, text: str = Form(""), hi
             img_path.unlink(missing_ok=True)
     return {"id": 0, "role": "assistant", "content": r["content"], "trace": r["trace"], "sources": r["sources"],
             "latency_ms": r["latency_ms"], "image_url": None, "created_at": db.now()}
+
+
+@router.get("/progress/{request_id}")
+def answer_progress(request_id: str):
+    """답변 준비 단계. 화면이 메시지와 함께 보낸 request_id 로 답을 기다리는 동안 1초마다 읽는다.
+    단계 이름만 돌려준다 (stage=null: 아직 시작 전이거나 이미 끝남)."""
+    if not progress.valid(request_id):
+        raise HTTPException(400, "잘못된 요청 id 입니다.")
+    return {"stage": progress.get(request_id)}

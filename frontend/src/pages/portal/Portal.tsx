@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import AccountMenu, { type Account } from '../../components/AccountMenu'
-import { useToast } from '../../components/ui'
+import { Icon, useToast } from '../../components/ui'
+import { go } from '../../lib/router'
+import { MOBILE, useMediaQuery } from '../../lib/useMediaQuery'
 import type { PublicCompany } from '../../lib/routerAgent'
 import CompanyChat from './CompanyChat'
 import RouterChat, { type RouterMsg } from './RouterChat'
@@ -16,6 +18,11 @@ export default function Portal({ hash, account }: { hash: string; account: Accou
   const [convs, setConvs] = useState<ConvItem[]>([])
   // 라우팅 AI 대화는 저장하지 않는다 (업체 상담으로 넘어가면 업체 대화가 저장됨). 사이드바를 오가도 유지되게 여기서 들고 있는다.
   const [routerMsgs, setRouterMsgs] = useState<RouterMsg[]>([])
+  // 모바일(≤640px): 사이드바 대신 위쪽 ☰ 버튼으로 여는 서랍. 데스크톱·태블릿은 지금처럼 접기/펴기.
+  const mobile = useMediaQuery(MOBILE)
+  const [drawer, setDrawer] = useState(false)
+  const menuBtn = useRef<HTMLButtonElement>(null)
+  const closeDrawer = useCallback(() => { setDrawer(false); menuBtn.current?.focus() }, [])  // 닫기·Esc·바깥 누르기: ☰ 로 포커스 복귀
   const toast = useToast()
   const loggedIn = !!account.user  // 고객·업체 사용자·관리자 모두 상담하고 기록을 남긴다
 
@@ -28,16 +35,40 @@ export default function Portal({ hash, account }: { hash: string; account: Accou
   }, [loggedIn])
   useEffect(() => { loadConvs() }, [loadConvs, account.user?.id])
 
+  useEffect(() => { setDrawer(false) }, [hash, mobile])   // 화면 이동·폭 변경 시 서랍 닫기
+  useEffect(() => {
+    if (!drawer) return
+    document.querySelector<HTMLElement>('#portal-side button')?.focus()
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') closeDrawer() }
+    addEventListener('keydown', esc)
+    return () => removeEventListener('keydown', esc)
+  }, [drawer, closeDrawer])
+
   const m = hash.match(/^\/chat\/(new\/)?(\d+)$/)
   const companyId = m && m[1] ? Number(m[2]) : null
   const convId = m && !m[1] ? Number(m[2]) : null
 
   return (
-    <div className={`portal ${open ? 'side-open' : ''}`}>
-      <Sidebar open={open} onToggle={toggle} companies={companies} convs={convs} user={account.user} onLogin={account.onLogin}
-        activeConv={convId} activeCompany={companyId} onConvsChange={loadConvs} onNew={() => setRouterMsgs([])} />
-      <section className="portal-main">
-        <div className="portal-top"><AccountMenu account={account} /></div>
+    <div className={`portal ${open && !mobile ? 'side-open' : ''} ${mobile ? 'is-mobile' : ''}`}>
+      {mobile && drawer && <div className="drawer-bg" onClick={closeDrawer} aria-hidden="true" />}
+      {(!mobile || drawer) && (
+        <Sidebar open={mobile || open} onToggle={mobile ? closeDrawer : toggle} drawer={mobile} onNavigate={() => setDrawer(false)}
+          companies={companies} convs={convs} user={account.user} onLogin={account.onLogin}
+          activeConv={convId} activeCompany={companyId} onConvsChange={loadConvs} onNew={() => setRouterMsgs([])} />
+      )}
+      <section className="portal-main" inert={mobile && drawer ? true : undefined}>
+        {mobile ? (
+          <header className="mobile-bar">
+            <button ref={menuBtn} className="icon-btn" aria-label="메뉴 열기" aria-expanded={drawer} aria-controls="portal-side" onClick={() => setDrawer(true)}>
+              <Icon name="panel" size={22} />
+            </button>
+            <button className="brand" onClick={() => { setRouterMsgs([]); go('/') }} aria-label="AI VOC 처음으로">
+              <span className="brand-mark sm"><Icon name="sparkles" size={13} /></span>AI VOC
+            </button>
+            <span className="spacer" />
+            <AccountMenu account={account} />
+          </header>
+        ) : <div className="portal-top"><AccountMenu account={account} /></div>}
         {companyId || convId
           ? <CompanyChat key={hash} companyId={companyId} convId={convId} companies={companies} account={account} onSent={loadConvs} />
           : <RouterChat companies={companies} messages={routerMsgs} setMessages={setRouterMsgs} />}

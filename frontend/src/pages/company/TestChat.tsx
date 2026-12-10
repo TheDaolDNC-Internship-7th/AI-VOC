@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import type { Message } from '../../api/types'
+import { AnswerWaiting, useAnswerProgress } from '../../components/AnswerProgress'
 import PromptBox from '../../components/PromptBox'
 import { Icon, Switch, useToast } from '../../components/ui'
 import MessageList from '../customer/MessageList'
@@ -20,6 +21,7 @@ export default function TestChat() {
   const [text, setText] = useState('')
   const [image, setImage] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
+  const prog = useAnswerProgress()  // 답변 대기 단계 표시
   const [dev, setDev] = useState(() => localStorage.getItem(DEV_KEY) === 'on')
   const bodyRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -42,6 +44,7 @@ export default function TestChat() {
     fd.append('text', t)
     fd.append('history', JSON.stringify(history))
     if (image) fd.append('image', image)
+    fd.append('request_id', prog.start())
     setMsgs((l) => [...l, { id: seq.current++, role: 'user', content: t, image_url: imageUrl || null, trace: [], sources: [], created_at: nowTs() }])
     setText(''); setImage(null); if (fileRef.current) fileRef.current.value = ''
     setBusy(true)
@@ -50,7 +53,7 @@ export default function TestChat() {
       setMsgs((l) => [...l, { id: seq.current++, role: 'assistant', ...r, created_at: nowTs() }])
     } catch (e) {
       toast((e as Error).message, true)
-    } finally { setBusy(false) }
+    } finally { setBusy(false); prog.stop() }
   }
 
   const greeting: Message = { id: 0, role: 'assistant', content: company.greeting || `안녕하세요, ${company.name} AI 상담원입니다. 무엇을 도와드릴까요?`, trace: [], sources: [], created_at: '' }
@@ -68,7 +71,7 @@ export default function TestChat() {
       <section className="card test-chat">
         <div className="conv-body" ref={bodyRef}>
           <MessageList messages={[greeting, ...msgs]} companyName={company.name} dev={dev} />
-          {busy && <div className="msg"><div className="bubble typing-dots" aria-label="답변 준비 중"><i /><i /><i /></div></div>}
+          {busy && <AnswerWaiting stage={prog.stage} elapsed={prog.elapsed} />}
         </div>
         <div className="conv-input">
           {image && <div className="att-chip"><img src={imageUrl} alt="" /><span className="ellipsis">{image.name}</span><button className="icon-btn xs" aria-label="첨부 빼기" onClick={clearImage}><Icon name="x" size={14} /></button></div>}
