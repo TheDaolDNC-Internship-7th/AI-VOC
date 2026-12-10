@@ -420,3 +420,19 @@ table.tbl { width: 100%; border-collapse: separate; border-spacing: 0; backgroun
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
+
+/* 종합 테스트 */
+.test-chat { display: flex; flex-direction: column; height: calc(100vh - 230px); min-height: 460px; padding: 0; overflow: hidden; }
+.test-chat .conv-body { padding: 22px 24px 16px; }
+.test-chat .conv-body .msg { max-width: 92%; }
+.test-chat .conv-input { width: auto; margin: 0 24px 18px; }
+.test-tools { display: flex; align-items: center; gap: 14px; margin-left: auto; font-size: 14px; font-weight: 500; letter-spacing: 0; }
+.test-tools label { display: inline-flex; align-items: center; gap: 8px; color: var(--text-2); cursor: pointer; }
+.trace-panel { margin-top: 8px; padding: 10px 12px; border: 1px dashed var(--border-strong); border-radius: 10px; background: var(--surface-2); font-size: 12.5px; color: var(--text-2); }
+.trace-head { font-weight: 700; color: var(--text); margin-bottom: 6px; }
+.trace-panel ol { margin: 0 0 6px; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
+.trace-panel li.fail b { color: var(--err); }
+.trace-panel .kv { display: flex; gap: 8px; margin-top: 2px; }
+.trace-panel .kv > span:first-child { flex: none; color: var(--text-3); }
+.trace-panel .kv code { white-space: pre-wrap; word-break: break-all; }
+.fail-tag { margin-left: 6px; font-size: 11px; color: var(--err); font-weight: 700; }

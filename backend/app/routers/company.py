@@ -262,3 +262,44 @@ def conversation_messages(cid: int, u: dict = Depends(manager)):
         raise HTTPException(404, "상담 없음")
     from .customer import message_view
     return [message_view(m) for m in db.all("SELECT * FROM messages WHERE conversation_id = ? ORDER BY id", (cid,))]
+
+
+# ------------------------------------------------------------ 종합 테스트 (저장하지 않는 상담)
+
+@router.post("/test-chat")
+async def test_chat(text: str = Form(""), history: str = Form("[]"), image: UploadFile | None = File(default=None),
+                    u: dict = Depends(manager)):
+    """현재 저장된 업체 설정으로 실제 상담 에이전트를 돌려 본다. 대화·메시지는 DB에 저장하지 않는다.
+    history: 이번 메시지 이전 대화 JSON [{role, content, trace}] (화면이 들고 있다가 매번 보낸다).
+    업체 상태(승인 대기 등)와 상관없이 테스트할 수 있다."""
+    company = my_company(u)
+    text = text.strip()
+    try:
+        past = db.jload(history, [])
+        past = [m for m in past if isinstance(m, dict)][-20:] if isinstance(past, list) else []
+    except ValueError:
+        past = []
+    img_path = None
+    if image and image.filename:
+        ext = Path(image.filename).suffix.lower()
+        if ext not in config.get()["upload"]["chat_image_exts"]:
+            raise HTTPException(400, "이미지(png, jpg, webp)만 첨부할 수 있습니다.")
+        img_path = config.upload_dir() / "tmp" / f"test-{uuid.uuid4().hex[:10]}{ext}"
+        img_path.parent.mkdir(parents=True, exist_ok=True)
+        img_path.write_bytes(await image.read())
+    if not text and not img_path:
+        raise HTTPException(400, "메시지를 입력하세요.")
+    t0 = time.perf_counter()
+    try:
+        r = agent.respond(company, u, 0, text, img_path, history=past)
+    except Exception as e:  # noqa: BLE001
+        audit.log("chat.test", user=u, target=f"company:{company['id']}", result="fail", detail=str(e))
+        r = {"content": "일시적인 오류로 답변하지 못했습니다.", "trace": [], "sources": [],
+             "latency_ms": int((time.perf_counter() - t0) * 1000)}
+    else:
+        audit.log("chat.test", user=u, target=f"company:{company['id']} {company['name']}",
+                  detail="도구: " + (", ".join(t["tool"] for t in r["trace"]) or "없음"), latency_ms=r["latency_ms"])
+    finally:
+        if img_path:
+            img_path.unlink(missing_ok=True)   # 테스트 이미지는 남기지 않는다
+    return r

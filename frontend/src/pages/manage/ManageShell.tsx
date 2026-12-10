@@ -10,6 +10,7 @@ import CompanyActivity from '../company/Activity'
 import ApiRegistry from '../company/ApiRegistry'
 import CompanyKnowledge from '../company/Knowledge'
 import CompanySetup from '../company/Setup'
+import TestChat from '../company/TestChat'
 
 type Tab = { path: string; label: string; render: () => ReactNode }
 
@@ -20,6 +21,7 @@ const TABS: Record<'company' | 'admin', Tab[]> = {
     { path: '/manage/company/api', label: 'API 등록', render: () => <ApiRegistry /> },
     // 와이어프레임에는 없지만 기존 기능(상담·예약 기록)을 잃지 않도록 남긴 탭
     { path: '/manage/company/activity', label: '상담 현황', render: () => <CompanyActivity /> },
+    { path: '/manage/company/test', label: '종합 테스트', render: () => <TestChat /> },
   ],
   admin: [
     { path: '/manage/admin/dashboard', label: '사용 모델 현황', render: () => <AdminDashboard /> },
