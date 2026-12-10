@@ -119,6 +119,18 @@ COMPANIES = [
         "persona": "", "tools": '["search_manual", "booking"]', "status": "pending",
         "manager": ("한도윤", "vet@greenpet.example"), "docs": [],
     },
+    {
+        # 지식 문서는 업체 담당자가 화면에서 직접 등록한다 (시드는 업체·담당자만).
+        "name": "무심사", "category": "의류 쇼핑몰",
+        "description": "패션·의류 온라인 쇼핑몰 고객센터 (주문·배송·교환·반품·회원 문의)",
+        "address": "서울특별시 성동구 성수이로 1", "phone": "1600-0000", "email": "cs@musimsa.example",
+        "open_time": "09:00", "close_time": "18:00", "closed_days": "[5, 6]",
+        "greeting": "무심사 고객센터입니다. 주문·배송 조회, 교환·반품, 사이즈, 회원 혜택 문의를 도와드려요. 받은 상품에 문제가 있으면 사진을 보내주세요.",
+        "fallback_message": "안내 자료에서 확인되지 않는 내용입니다. 고객센터(1600-0000, 평일 09:00~18:00)로 문의해 주세요.",
+        "persona": "온라인 쇼핑몰 상담원처럼 밝고 간결하게 답한다. 주문·반품 절차는 메뉴 경로와 기한을 함께 안내한다.",
+        "tools": '["search_manual", "analyze_image"]', "status": "active",
+        "manager": ("서지우", "cs@musimsa.example"), "docs": [],
+    },
 ]
 
 CUSTOMERS = [("김민준", "minjun@example.com", "010-1111-2222"), ("이서연", "seoyeon@example.com", "010-3333-4444"),

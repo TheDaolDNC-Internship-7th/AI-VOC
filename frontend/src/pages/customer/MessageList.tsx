@@ -1,10 +1,12 @@
+import type { ReactNode } from 'react'
 import type { Message } from '../../api/types'
-import { Badge } from '../../components/ui'
+import { Badge, Icon } from '../../components/ui'
 import { hhmm } from '../../lib/format'
 
 // audience: customer = 고객 화면(도구 배지·소요 시간·검색 점수 숨김), company = 업체 상담 현황(전부 표시).
 // 화면에서만 숨긴다 — API 응답(trace·sources.score)은 그대로다.
-export default function MessageList({ messages, companyName, audience = 'customer' }: { messages: Message[]; companyName: string; audience?: 'customer' | 'company' }) {
+// avatar: 상담원 아바타 (없으면 업체명 첫 글자)
+export default function MessageList({ messages, companyName, audience = 'customer', avatar }: { messages: Message[]; companyName: string; audience?: 'customer' | 'company'; avatar?: ReactNode }) {
   const showDebug = audience === 'company'
   return (
     <>
@@ -18,8 +20,8 @@ export default function MessageList({ messages, companyName, audience = 'custome
         </div>
       ) : (
         <div className="msg" key={m.id}>
-          <span className="avatar">{companyName[0]}</span>
-          <div>
+          {avatar ?? <span className="avatar">{companyName[0]}</span>}
+          <div className="msg-col">
             {showDebug && m.trace.length > 0 && (
               <div className="trace" title="에이전트가 이 답변을 위해 호출한 도구">
                 {m.trace.map((t, i) => (
@@ -32,7 +34,7 @@ export default function MessageList({ messages, companyName, audience = 'custome
               {m.content}
               {m.sources.length > 0 && (
                 <details className="sources">
-                  <summary>근거 매뉴얼 {m.sources.length}건</summary>
+                  <summary><Icon name="book" size={13} />근거 매뉴얼 {m.sources.length}건</summary>
                   {m.sources.map((s, i) => (
                     <div className="src" key={i}>
                       {s.image_url && <a href={s.image_url} target="_blank" rel="noreferrer"><img src={s.image_url} alt={s.doc_title} /></a>}
