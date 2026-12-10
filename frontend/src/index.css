@@ -355,6 +355,9 @@ table.tbl { width: 100%; border-collapse: separate; border-spacing: 0; backgroun
 .choice:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
 .choice:disabled { opacity: .5; cursor: default; }
 .handoff { width: 220px; }
+.handoff p { margin: 0 0 8px; font-size: 12px; color: var(--text-2); }
+.handoff .progress i { animation-duration: 5s; }
+.handoff .choice { margin-top: 8px; }
 .progress { height: 3px; border-radius: 99px; background: #e3e4f6; overflow: hidden; }
 .progress i { display: block; height: 100%; width: 100%; border-radius: inherit; background: var(--brand-grad); transform-origin: left; animation: load 1.5s var(--ease) forwards; }
 .att-chip { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--text-2); background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 6px 8px 6px 6px; align-self: flex-start; max-width: 360px; animation: pop .2s var(--ease) both; }
