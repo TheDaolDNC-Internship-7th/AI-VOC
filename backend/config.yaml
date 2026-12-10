@@ -15,6 +15,11 @@ upload:
   manual_exts: [".txt", ".md", ".pdf", ".hwp", ".hwpx", ".png", ".jpg", ".jpeg", ".webp"]
   chat_image_exts: [".png", ".jpg", ".jpeg", ".webp"]
 
+guest_chat:                   # 비회원 업체 상담 (대화를 저장하지 않음, 화면이 이전 대화를 함께 보냄)
+  per_minute: 20              # IP당 1분에 보낼 수 있는 메시지 수 (개발 서버는 프록시라 모든 비회원이 한 IP로 보임)
+  max_chars: 1000             # 메시지 한 개 최대 글자 수
+  max_history: 12             # 함께 받는 이전 대화 최대 개수
+
 pdf_ocr:
   enabled: true
   dpi: 180                    # 스캔 페이지 OCR 해상도 (속도와 인식률 절충)

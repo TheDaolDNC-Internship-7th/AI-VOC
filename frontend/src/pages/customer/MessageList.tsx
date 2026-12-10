@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import type { Message } from '../../api/types'
+import Markdown from '../../components/Markdown'
 import { Badge, Icon } from '../../components/ui'
 import { hhmm } from '../../lib/format'
 
@@ -32,7 +33,7 @@ export default function MessageList({ messages, companyName, audience = 'custome
               </div>
             )}
             <div className="bubble">
-              {m.content}
+              <Markdown text={m.content} />
               {m.sources.length > 0 && (
                 <details className="sources" open={dev || undefined}>
                   <summary><Icon name="book" size={13} />근거 매뉴얼 {m.sources.length}건</summary>

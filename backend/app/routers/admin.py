@@ -101,7 +101,8 @@ def companies(status: str = "", q: str = "", _u: dict = Depends(admin)):
         params += [f"%{q}%"] * 2
     return db.all(f"""SELECT c.id, c.name, c.category, c.phone, c.address, c.status, c.created_at, c.tools,
             (SELECT COUNT(*) FROM knowledge_docs d WHERE d.company_id = c.id) AS docs,
-            (SELECT COUNT(*) FROM conversations v WHERE v.company_id = c.id) AS conversations,
+            (SELECT COUNT(*) FROM conversations v JOIN users cu ON cu.id = v.customer_id
+             WHERE v.company_id = c.id AND cu.role = 'customer') AS conversations,
             (SELECT COUNT(*) FROM bookings b WHERE b.company_id = c.id) AS bookings,
             (SELECT name FROM users u WHERE u.company_id = c.id LIMIT 1) AS manager
         FROM companies c WHERE {' AND '.join(where)} ORDER BY c.id""", params)

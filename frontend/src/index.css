@@ -222,6 +222,26 @@ table.tbl { width: 100%; border-collapse: separate; border-spacing: 0; backgroun
 .msg-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .bubble { background: #fff; border: 1px solid var(--border); border-radius: 6px 18px 18px 18px; padding: 11px 15px; white-space: pre-wrap; word-break: break-word; box-shadow: var(--shadow-sm); line-height: 1.65; }
 .msg.user .bubble { background: var(--primary); color: #fff; border-color: transparent; border-radius: 18px 6px 18px 18px; }
+/* AI 답변 마크다운 — 말풍선의 pre-wrap 대신 마크다운 문단·목록 간격을 쓴다 */
+.md { white-space: normal; }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md p, .md ul, .md ol, .md blockquote, .md pre, .md .md-table { margin: 0 0 8px; }
+.md h1, .md h2, .md h3, .md h4 { margin: 12px 0 6px; font-size: 15px; line-height: 1.5; }
+.md ul, .md ol { padding-left: 20px; }
+.md li { margin: 2px 0; }
+.md li > p { margin: 0; }
+.md strong { font-weight: 700; }
+.md a { color: var(--primary); text-decoration: underline; }
+.md code { font-family: ui-monospace, Consolas, monospace; font-size: .9em; background: var(--surface-2); border-radius: 4px; padding: 1px 5px; }
+.md pre { background: var(--surface-2); border-radius: var(--radius-sm); padding: 10px 12px; overflow-x: auto; }
+.md pre code { background: none; padding: 0; }
+.md blockquote { border-left: 3px solid var(--border-strong); padding-left: 10px; color: var(--text-2); }
+.md hr { border: 0; border-top: 1px solid var(--border); margin: 10px 0; }
+.md-table { overflow-x: auto; }
+.md table { border-collapse: collapse; font-size: 13px; }
+.md th, .md td { border: 1px solid var(--border); padding: 5px 9px; text-align: left; vertical-align: top; }
+.md th { background: var(--surface-2); font-weight: 600; }
 .msg .time { font-size: 11px; color: var(--text-3); align-self: flex-end; white-space: nowrap; }
 .msg img.att { max-width: 240px; border-radius: 10px; display: block; margin-bottom: 6px; }
 .trace { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }

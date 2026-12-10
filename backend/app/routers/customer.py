@@ -1,4 +1,6 @@
-"""화면3: 일반 사용자(고객) — 상담할 업체 선택, 업체 상담 채팅, 채팅 내역."""
+"""화면3: 업체 상담 채팅과 채팅 내역.
+고객뿐 아니라 업체 사용자·시스템 관리자도 상담할 수 있다(내부 상담). 대화는 로그인한 사람 id로 저장되고,
+업체 상담 현황에서 "내부"로 표시되며 대화 수 통계에서는 빠진다."""
 from __future__ import annotations
 
 import time
@@ -13,7 +15,7 @@ from ..deps import role
 from ..services import agent, audit
 
 router = APIRouter(prefix="/api/customer", tags=["customer"])
-customer = role("customer")
+customer = role("customer", "company", "admin")  # 상담하는 사람 (이름은 예전 그대로)
 
 
 def message_view(m: dict) -> dict:

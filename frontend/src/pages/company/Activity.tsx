@@ -5,7 +5,8 @@ import { Badge, PageHead, Tabs, useToast } from '../../components/ui'
 import MessageList from '../customer/MessageList'
 
 interface Booking { id: number; slot_at: string; note: string; status: string; customer_name: string; customer_phone: string; created_at: string }
-interface Conv { id: number; title: string; customer_name: string; messages: number; created_at: string; updated_at: string }
+// internal = 업체 사용자·시스템 관리자가 해 본 상담 (고객 상담 아님)
+interface Conv { id: number; title: string; customer_name: string; internal: boolean; messages: number; created_at: string; updated_at: string }
 const BST: Record<string, [string, string]> = { booked: ['예약', 'blue'], done: ['완료', 'ok'], canceled: ['취소', 'err'] }
 
 export default function Activity() {
@@ -50,20 +51,28 @@ function Chats() {
   const [rows, setRows] = useState<Conv[]>([])
   const [sel, setSel] = useState<number | null>(null)
   const [msgs, setMsgs] = useState<Message[]>([])
+  const [hideInternal, setHideInternal] = useState(false)
   useEffect(() => { api.get<Conv[]>('/api/company/conversations').then(setRows) }, [])
+  const shown = hideInternal ? rows.filter((r) => !r.internal) : rows
+  const internalCount = rows.filter((r) => r.internal).length
   useEffect(() => { if (sel) api.get<Message[]>(`/api/company/conversations/${sel}/messages`).then(setMsgs) }, [sel])
   return (
     <div className="grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
       <div>
+        <div className="table-meta">
+          전체 <b>&nbsp;{shown.length}</b>건{internalCount > 0 && <span className="muted">&nbsp;(내부 {internalCount}건)</span>}
+          <span className="spacer" />
+          <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={hideInternal} onChange={(e) => setHideInternal(e.target.checked)} />내부 상담 제외</label>
+        </div>
         <table className="tbl">
           <thead><tr><th>고객</th><th>제목</th><th>메시지</th><th>최근</th></tr></thead>
-          <tbody>{rows.map((r) => (
+          <tbody>{shown.map((r) => (
             <tr key={r.id} className={sel === r.id ? 'sel' : ''} onClick={() => setSel(r.id)} style={{ cursor: 'pointer' }}>
-              <td>{r.customer_name}</td><td className="l ellipsis" style={{ maxWidth: 220 }}>{r.title}</td><td className="num">{r.messages}</td><td>{r.updated_at.slice(5, 16)}</td>
+              <td>{r.customer_name}{r.internal && <>{' '}<Badge tone="outline">내부</Badge></>}</td><td className="l ellipsis" style={{ maxWidth: 220 }}>{r.title}</td><td className="num">{r.messages}</td><td>{r.updated_at.slice(5, 16)}</td>
             </tr>
           ))}</tbody>
         </table>
-        {!rows.length && <div className="empty">상담 내역이 없습니다.</div>}
+        {!shown.length && <div className="empty">상담 내역이 없습니다.</div>}
       </div>
       <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
         {sel ? <div className="chat-body" style={{ maxHeight: 600 }}><MessageList messages={msgs} companyName="챗봇" audience="company" /></div> : <div className="empty">왼쪽에서 상담을 선택하세요.</div>}
