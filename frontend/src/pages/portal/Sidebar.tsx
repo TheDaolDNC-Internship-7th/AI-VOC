@@ -1,9 +1,7 @@
 import { useMemo, useState } from 'react'
 import { api } from '../../api/client'
 import type { User } from '../../api/types'
-import { UserAvatar } from '../../components/AccountMenu'
 import { Icon, useToast } from '../../components/ui'
-import { CompanyAvatar, categoryIcon } from '../../lib/brand'
 import { go } from '../../lib/router'
 import type { PublicCompany } from '../../lib/routerAgent'
 
@@ -29,7 +27,7 @@ function groupByDate(convs: ConvItem[]): [string, ConvItem[]][] {
 
 export default function Sidebar(p: Props) {
   const [q, setQ] = useState('')
-  const [folded, setFolded] = useState<Set<string>>(new Set())
+  const [unfolded, setUnfolded] = useState<Set<string>>(new Set())  // 기본은 모두 접힘
   const [editId, setEditId] = useState<number | null>(null)
   const [editTitle, setEditTitle] = useState('')
   const toast = useToast()
@@ -43,9 +41,8 @@ export default function Sidebar(p: Props) {
     return [...map.entries()]
   }, [p.companies, term])
   const convs = p.convs.filter((c) => !term || `${c.title} ${c.company_name}`.toLowerCase().includes(term))
-  const byCompany = useMemo(() => new Map(p.companies.map((c) => [c.id, c])), [p.companies])
 
-  const fold = (cat: string) => setFolded((s) => { const n = new Set(s); if (n.has(cat)) n.delete(cat); else n.add(cat); return n })
+  const fold = (cat: string) => setUnfolded((s) => { const n = new Set(s); if (n.has(cat)) n.delete(cat); else n.add(cat); return n })
   const newChat = () => { p.onNew(); go('/') }
 
   const remove = async (id: number) => {
@@ -63,10 +60,7 @@ export default function Sidebar(p: Props) {
     return (
       <aside className="side rail" aria-label="사이드바 (접힘)">
         <button className="brand-mark" title="AI VOC 처음으로" aria-label="AI VOC 처음으로" onClick={newChat}><Icon name="sparkles" size={18} /></button>
-        <button className="rail-btn" title="사이드바 열기" aria-label="사이드바 열기" onClick={p.onToggle}><Icon name="panel" size={20} /></button>
-        <button className="rail-btn" title="새 문의" aria-label="새 문의" onClick={newChat}><Icon name="plus" size={20} /></button>
-        <button className="rail-btn" title="업체 찾기" aria-label="업체 찾기" onClick={p.onToggle}><Icon name="search" size={20} /></button>
-        <button className="rail-btn" title="대화 기록" aria-label="대화 기록" onClick={p.onToggle}><Icon name="history" size={20} /></button>
+        <button className="icon-btn" title="사이드바 열기" aria-label="사이드바 열기" onClick={p.onToggle}><Icon name="panel" size={20} /></button>
       </aside>
     )
   }
@@ -79,7 +73,7 @@ export default function Sidebar(p: Props) {
         <span className="spacer" />
         <button className="icon-btn" title="사이드바 닫기" aria-label="사이드바 닫기" onClick={p.onToggle}><Icon name="panel" size={18} /></button>
       </div>
-      <button className="side-new" onClick={newChat}><Icon name="plus" size={16} />새 문의<kbd>대문</kbd></button>
+      <button className="side-new" onClick={newChat}><Icon name="plus" size={16} />새 문의</button>
       <label className="side-search">
         <Icon name="search" size={16} />
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="업체·대화 검색" aria-label="업체·대화 검색" />
@@ -87,19 +81,19 @@ export default function Sidebar(p: Props) {
       </label>
 
       <div className="side-scroll">
-        <div className="side-title">업체 선택<span className="count">{p.companies.length}</span></div>
+        <div className="side-title">업체 선택</div>
         {groups.map(([cat, list]) => {
-          const opened = !folded.has(cat) || !!term
+          const opened = unfolded.has(cat) || !!term
           return (
             <div key={cat} className="tree">
               <button className="tree-cat" aria-expanded={opened} onClick={() => fold(cat)}>
                 <Icon name={opened ? 'chevronDown' : 'chevronRight'} size={14} />
-                <Icon name={categoryIcon(cat)} size={15} />{cat}<span className="count">{list.length}</span>
+                {cat}
               </button>
               <div className={`tree-items ${opened ? 'open' : ''}`}>
                 {opened && list.map((c) => (
                   <button key={c.id} className={`tree-item ${p.activeCompany === c.id ? 'on' : ''}`} title={c.description} onClick={() => go(`/chat/new/${c.id}`)}>
-                    <CompanyAvatar id={c.id} category={c.category} size={22} />{c.name}
+                    {c.name}
                   </button>
                 ))}
               </div>
@@ -111,7 +105,6 @@ export default function Sidebar(p: Props) {
         <div className="side-title mt-16">대화 기록</div>
         {!p.user && (
           <div className="side-cta">
-            <Icon name="history" size={18} />
             <span>로그인하면 상담 내용이 저장되고 여기에서 이어서 볼 수 있어요.</span>
             <button className="btn sm" onClick={p.onLogin}>로그인</button>
           </div>
@@ -121,10 +114,8 @@ export default function Sidebar(p: Props) {
           <div key={label}>
             <div className="side-sub">{label}</div>
             {list.map((c) => {
-              const co = byCompany.get(c.company_id)
               return (
                 <div key={c.id} className={`side-conv ${c.id === p.activeConv ? 'on' : ''}`} onClick={() => go(`/chat/${c.id}`)}>
-                  {co ? <CompanyAvatar id={co.id} category={co.category} size={26} /> : <span className="co-avatar" style={{ width: 26, height: 26 }}><Icon name="message" size={13} /></span>}
                   <div className="conv-text">
                     {editId === c.id ? (
                       <input className="input ti-edit" autoFocus value={editTitle} maxLength={50} aria-label="대화 제목"
@@ -147,12 +138,6 @@ export default function Sidebar(p: Props) {
         {isCustomer && !convs.length && <div className="side-empty">{term ? '검색 결과가 없습니다.' : '아직 상담 기록이 없습니다.'}</div>}
       </div>
 
-      {p.user && (
-        <div className="side-foot">
-          <UserAvatar user={p.user} size={30} />
-          <div className="conv-text"><div className="ti">{p.user.name}</div><div className="co">{p.user.company_name ?? p.user.email}</div></div>
-        </div>
-      )}
     </aside>
   )
 }

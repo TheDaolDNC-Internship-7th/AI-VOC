@@ -1,19 +1,18 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
 import type { Company } from '../../api/types'
-import { Badge, Icon, Switch, useToast, type IconName } from '../../components/ui'
-import { CompanyAvatar } from '../../lib/brand'
+import { Badge, Switch, useToast } from '../../components/ui'
 import { COMPANY_STATUS, WEEKDAYS } from '../../lib/format'
 import { useCompany } from './useCompany'
 
 // 'AI 상담원이 사용하는 도구'. key 가 있는 것만 실제로 동작(백엔드 agent.TOOL_GROUPS)하고,
 // 나머지는 화면 시안이라 '준비 중'으로 보여 준다.
-const TOOLS: { key?: string; icon: IconName; label: string; desc: string }[] = [
-  { key: 'search_manual', icon: 'book', label: '매뉴얼 검색', desc: '등록한 지식에서 근거를 찾아 답변합니다.' },
-  { key: 'analyze_image', icon: 'image', label: '이미지 인식', desc: '고객이 보낸 사진(오류 화면, 파손 부위)을 분석합니다.' },
-  { icon: 'plug', label: '외부 API 사용', desc: "'API 등록'에 등록한 API로 주문·예약 등을 조회합니다." },
-  { icon: 'globe', label: '웹 검색', desc: '매뉴얼에 없는 최신 정보를 웹에서 찾아 답변합니다.' },
-  { icon: 'listChecks', label: '선택지 제공', desc: '답변 끝에 고객이 고를 수 있는 버튼을 보여 줍니다.' },
+const TOOLS: { key?: string; label: string; desc: string }[] = [
+  { key: 'search_manual', label: '매뉴얼 검색', desc: '등록한 지식에서 근거를 찾아 답변합니다.' },
+  { key: 'analyze_image', label: '이미지 인식', desc: '고객이 보낸 사진(오류 화면, 파손 부위)을 분석합니다.' },
+  { label: '외부 API 사용', desc: "'API 등록'에 등록한 API로 주문·예약 등을 조회합니다." },
+  { label: '웹 검색', desc: '매뉴얼에 없는 최신 정보를 웹에서 찾아 답변합니다.' },
+  { label: '선택지 제공', desc: '답변 끝에 고객이 고를 수 있는 버튼을 보여 줍니다.' },
 ]
 
 const SAVE_FIELDS = ['name', 'category', 'description', 'address', 'phone', 'email', 'open_time', 'close_time',
@@ -45,27 +44,14 @@ export default function Setup() {
   const cancel = async () => { await reload(); setOrig(''); toast('저장하지 않은 변경을 되돌렸습니다.') }
 
   const [statusLabel, statusTone] = COMPANY_STATUS[company.status] ?? [company.status, '']
-  const s = company.stats
   return (
     <>
-      <div className="page-title">
-        <CompanyAvatar id={company.id} category={company.category} size={44} />
-        <div><div className="row">업체 설정<Badge tone={statusTone}>{statusLabel}</Badge></div>
-          <div className="page-desc">고객에게 보이는 업체 정보와 AI 상담원의 동작을 설정합니다.</div></div>
-      </div>
+      <div className="page-title">업체 설정<Badge tone={statusTone}>{statusLabel}</Badge></div>
+      <div className="page-desc">고객에게 보이는 업체 정보와 AI 상담원의 동작을 설정합니다.</div>
 
-      {s && (
-        <div className="stat-row">
-          <div className="stat"><Icon name="book" size={18} /><span>등록 지식</span><b>{s.docs}</b></div>
-          <div className="stat"><Icon name="list" size={18} /><span>검색 단위(청크)</span><b>{s.chunks}</b></div>
-          <div className="stat"><Icon name="message" size={18} /><span>누적 상담</span><b>{s.conversations}</b></div>
-        </div>
-      )}
-
-      <div className="setup-grid">
-        <div className="stack">
+      <div className="stack setup">
           <section className="card">
-            <div className="card-title"><Icon name="store" size={18} />기본 정보</div>
+            <div className="card-title">기본 정보</div>
             <div className="field-grid">
               <label className="fld"><span className="lbl req">업체명</span>
                 <input className="input" value={company.name ?? ''} onChange={(e) => set('name', e.target.value)} /></label>
@@ -79,14 +65,12 @@ export default function Setup() {
           </section>
 
           <section className="card">
-            <div className="card-title"><Icon name="bot" size={18} />AI 상담원이 사용하는 도구
-              <span className="right muted">{TOOLS.filter((t) => t.key && company.tools.includes(t.key)).length}개 사용 중</span></div>
+            <div className="card-title">AI 상담원이 사용하는 도구</div>
             <div className="tool-list">
               {TOOLS.map((t) => {
                 const on = !!t.key && company.tools.includes(t.key)
                 return (
                   <div key={t.label} className={`tool-row ${on ? 'on' : ''} ${t.key ? '' : 'soon'}`}>
-                    <span className="tool-ico"><Icon name={t.icon} size={20} /></span>
                     <div className="grow"><b>{t.label}</b>{!t.key && <Badge>준비 중</Badge>}<div className="small muted">{t.desc}</div></div>
                     <Switch checked={on} disabled={!t.key} label={t.label} onChange={(v) => t.key && toggle(t.key, v)} />
                   </div>
@@ -96,7 +80,7 @@ export default function Setup() {
           </section>
 
           <section className="card">
-            <div className="card-title"><Icon name="message" size={18} />상담 메시지</div>
+            <div className="card-title">상담 메시지</div>
             <div className="field-grid one">
               <label className="fld"><span className="lbl">첫 인사 메시지</span>
                 <textarea className="textarea" value={company.greeting ?? ''} onChange={(e) => set('greeting', e.target.value)} />
@@ -111,7 +95,7 @@ export default function Setup() {
           </section>
 
           <section className="card">
-            <div className="card-title"><Icon name="clock" size={18} />연락처·상담 시간</div>
+            <div className="card-title">연락처·상담 시간</div>
             <div className="field-grid">
               <label className="fld"><span className="lbl">대표 전화번호</span><input className="input" value={company.phone ?? ''} onChange={(e) => set('phone', e.target.value)} /></label>
               <label className="fld"><span className="lbl">이메일</span><input className="input" type="email" value={company.email ?? ''} onChange={(e) => set('email', e.target.value)} /></label>
@@ -133,23 +117,11 @@ export default function Setup() {
           </section>
         </div>
 
-        <aside className="preview card">
-          <div className="card-title"><Icon name="sparkles" size={18} />고객 화면 미리보기</div>
-          <div className="preview-head"><CompanyAvatar id={company.id} category={company.category} size={32} />
-            <div><b>{company.name || '업체명'}</b><div className="small muted">{company.category || '업종'} · AI 상담원</div></div></div>
-          <div className="preview-body">
-            <div className="msg"><CompanyAvatar id={company.id} category={company.category} size={26} /><div className="bubble">{company.greeting || '(인사 메시지 없음)'}</div></div>
-            <div className="msg user"><div className="bubble">매뉴얼에 없는 질문인데요?</div></div>
-            <div className="msg"><CompanyAvatar id={company.id} category={company.category} size={26} /><div className="bubble">{company.fallback_message || '(안내 메시지 없음)'}</div></div>
-          </div>
-          <div className="small muted row"><Icon name="info" size={13} />저장하면 새 상담부터 적용됩니다.</div>
-        </aside>
-      </div>
 
-      <div className={`save-bar ${dirty ? 'show' : ''}`} role="region" aria-label="저장">
-        <Icon name="info" size={16} /><span>저장하지 않은 변경이 있습니다.</span><span className="spacer" />
-        <button className="btn ghost" disabled={saving} onClick={cancel}>취소</button>
-        <button className="btn primary" disabled={saving} onClick={save}>{saving ? '저장 중…' : '변경 저장'}</button>
+      <div className="setup-actions">
+        {dirty && <span className="muted small">저장하지 않은 변경이 있습니다.</span>}
+        <button className="btn ghost" disabled={saving || !dirty} onClick={cancel}>취소</button>
+        <button className="btn primary" disabled={saving || !dirty} onClick={save}>{saving ? '저장 중…' : '저장'}</button>
       </div>
     </>
   )
