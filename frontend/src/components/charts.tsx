@@ -4,7 +4,7 @@ import { fmt } from '../lib/format'
 
 interface Col { label: string; value: number; sub?: string }
 
-export function ColumnChart({ data, color = 'var(--series-1)', unit = '', height = 230 }: { data: Col[]; color?: string; unit?: string; height?: number }) {
+export function ColumnChart({ data, color = 'var(--primary)', unit = '', height = 230 }: { data: Col[]; color?: string; unit?: string; height?: number }) {
   const [hover, setHover] = useState<number | null>(null)
   const W = 760, H = height, pl = 52, pr = 8, pt = 12, pb = 28
   const max = niceMax(Math.max(1, ...data.map((d) => d.value)))
@@ -58,7 +58,7 @@ export function HBars({ rows, unit = '', colorOf }: { rows: { label: string; val
       {rows.map((r) => (
         <div className="hbar" key={r.label} title={`${r.label}: ${fmt(r.value)}${unit}`}>
           <span className="ellipsis">{r.label}</span>
-          <div className="track"><div className="fill" style={{ width: `${(r.value / max) * 100}%`, background: colorOf?.(r.key ?? r.label) ?? 'var(--series-1)' }} /></div>
+          <div className="track"><div className="fill" style={{ width: `${(r.value / max) * 100}%`, background: colorOf?.(r.key ?? r.label) ?? 'var(--primary)' }} /></div>
           <span className="val">{fmt(r.value)}{unit}</span>
         </div>
       ))}

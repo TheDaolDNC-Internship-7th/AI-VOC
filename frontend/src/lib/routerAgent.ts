@@ -2,7 +2,7 @@
 // 실제로는 LLM이 업체 목록을 보고 고르게 될 부분 — 지금은 브라우저에서 키워드로만 판단해 흐름을 보여 준다.
 export interface PublicCompany {
   id: number; name: string; category: string; description: string; phone: string
-  open_time: string; close_time: string; greeting: string | null; tools: string[]
+  open_time: string; close_time: string; closed_days: number[]; greeting: string | null; tools: string[]
 }
 
 export type RouteResult =
