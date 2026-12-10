@@ -4,8 +4,8 @@ import PromptBox from '../../components/PromptBox'
 import { go } from '../../lib/router'
 import type { PublicCompany } from '../../lib/routerAgent'
 
-export interface RouterMsg { id: number; role: 'user' | 'assistant'; text: string; choices?: PublicCompany[]; handoff?: PublicCompany }
-interface RouteResponse { action: 'ask' | 'connect'; message: string; company: PublicCompany | null; choices: PublicCompany[] }
+export interface RouterMsg { id: number; role: 'user' | 'assistant'; text: string; choices?: PublicCompany[]; handoff?: PublicCompany; routeAction?: 'out_of_scope' }
+interface RouteResponse { action: 'ask' | 'connect' | 'out_of_scope'; message: string; company: PublicCompany | null; choices: PublicCompany[] }
 
 /** 라우팅 AI가 업체 상담으로 넘길 때, 고객이 처음 말한 문의를 업체 채팅 입력창에 미리 채워 두는 값 */
 export const handoffKey = (companyId: number) => `voc.handoff.${companyId}`
@@ -53,14 +53,17 @@ export default function RouterChat({ companies, messages, setMessages }: {
     setBusy(true)
     push({ role: 'user', text: t })
     const userTexts = [...messages.filter((m) => m.role === 'user').map((m) => m.text), t]
+    const lastOutOfScope = messages.reduce((last, message, index) => message.routeAction === 'out_of_scope' ? index : last, -1)
+    const contextMessages = lastOutOfScope >= 0 ? messages.slice(lastOutOfScope + 1) : messages
     try {
       const result = await api.post<RouteResponse>('/api/public/route', {
-        history: [...messages.map(({ role, text }) => ({ role, text })), { role: 'user', text: t }],
+        history: [...contextMessages.map(({ role, text }) => ({ role, text })), { role: 'user', text: t }],
       })
       if (result.action === 'connect' && result.company) {
         connect(result.company, userTexts, result.message)
       } else {
-        push({ role: 'assistant', text: result.message, choices: result.choices })
+        push({ role: 'assistant', text: result.message, choices: result.choices,
+          ...(result.action === 'out_of_scope' ? { routeAction: 'out_of_scope' as const } : {}) })
         setBusy(false)
       }
     } catch (e) {
