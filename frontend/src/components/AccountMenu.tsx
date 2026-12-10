@@ -30,6 +30,8 @@ export default function AccountMenu({ account, inManage = false }: { account: Ac
   const home = manageHome(user)
   const move = (path: string) => { setOpen(false); go(path) }
   return (
+    <div className="account-wrap">
+    {!inManage && home && <button className="btn ghost sm" onClick={() => go(home.path)}><Icon name={user.role === 'admin' ? 'shield' : 'sliders'} size={15} />{home.label}</button>}
     <div className="account" ref={ref}>
       <button className="account-btn" aria-label={`${user.name} 계정 메뉴`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
         <UserAvatar user={user} size={34} />
@@ -45,14 +47,14 @@ export default function AccountMenu({ account, inManage = false }: { account: Ac
             </div>
             <span className={`role-tag r-${user.role}`}>{ROLE_TITLE[user.role] ?? user.role}</span>
           </div>
-          <div className="menu-sep" />
+          {(inManage || home) && <div className="menu-sep" />}
           {inManage && <button role="menuitem" className="menu-item" onClick={() => move('/')}><Icon name="message" />상담 화면으로</button>}
-          {!inManage && home && <button role="menuitem" className="menu-item strong" onClick={() => move(home.path)}><Icon name={user.role === 'admin' ? 'shield' : 'sliders'} />{home.label}<Icon name="chevronRight" size={14} /></button>}
-          {!inManage && user.role === 'customer' && <div className="menu-note"><Icon name="history" size={14} />상담 기록은 왼쪽 사이드바 '대화 기록'에 저장됩니다.</div>}
+          {!inManage && home && <button role="menuitem" className="menu-item strong" onClick={() => move(home.path)}><Icon name={user.role === 'admin' ? 'shield' : 'sliders'} />{home.label}</button>}
           <div className="menu-sep" />
           <button role="menuitem" className="menu-item" onClick={() => { setOpen(false); onLogout() }}><Icon name="logout" />로그아웃</button>
         </div>
       )}
+    </div>
     </div>
   )
 }

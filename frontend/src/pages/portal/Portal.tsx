@@ -11,7 +11,7 @@ const SIDE_KEY = 'voc.side'
 
 // 대문: 로그인 여부와 상관없이 모두 같은 화면. 왼쪽 사이드바(접기/펴기) + 가운데 채팅 + 오른쪽 위 계정.
 export default function Portal({ hash, account }: { hash: string; account: Account }) {
-  const [open, setOpen] = useState(() => localStorage.getItem(SIDE_KEY) === 'open')
+  const [open, setOpen] = useState(() => localStorage.getItem(SIDE_KEY) !== 'closed')  // 기본은 열림
   const [companies, setCompanies] = useState<PublicCompany[]>([])
   const [convs, setConvs] = useState<ConvItem[]>([])
   // 라우팅 AI 대화는 저장하지 않는다 (업체 상담으로 넘어가면 업체 대화가 저장됨). 사이드바를 오가도 유지되게 여기서 들고 있는다.
