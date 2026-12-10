@@ -127,6 +127,13 @@ $env:VOC_EMBED_MODE="hash"; uv run python -m app
 
 CPU에서 qwen3.5:4b는 답변 하나에 15~40초쯤 걸립니다. 임베딩 모드를 바꾸면 저장된 벡터와 맞지 않으므로 DB를 초기화(`docker compose down -v` → `up -d`)하고 다시 실행합니다.
 
+### RunPod(클라우드 GPU) 모델 쓰기
+
+DB·백엔드·프런트는 그대로 각자 PC에서 실행하고, 모델만 팀의 RunPod을 씁니다. 저장소 루트 `.env`에서 `VOC_MODEL_PROFILE`을 `local` 또는 `runpod`로 바꾸고 백엔드를 재시작합니다. RunPod 주소·토큰·모델 ID는 담당자에게 받아 `.env`에만 넣습니다(커밋 금지). 자세한 방법은 [RUNPOD.md](RUNPOD.md)를 봅니다.
+
+- 적용 여부는 백엔드 시작 로그나 `/api/health`의 `model_profile`로 확인합니다.
+- RunPod 모드에서 모델 호출이 실패하면 규칙 기반 답변으로 대신하지 않고 "상담 모델 호출에 실패했습니다" 오류를 보여 줍니다. 고객 상담에서는 보낸 질문이 저장되지 않고 입력창으로 돌아갑니다.
+
 ---
 
 ## 3. 설정 바꾸기

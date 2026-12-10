@@ -9,7 +9,7 @@
 | 백엔드 | **FastAPI** (Python 3.12 + uv) | 비기능 요구사항, 변경 불가 |
 | DB | **PostgreSQL 17**, 임베딩 저장·검색은 **pgvector** | 2026-12-08 |
 | 로컬 DB 실행 | Docker Compose (`compose.yaml`, `pgvector/pgvector:pg17`) | 2026-12-08 |
-| 모델 서버 | 각자 PC의 **Ollama** (OpenAI 호환 API). 추후 RunPod 등 클라우드 GPU 추가 가능하게 설계 | 2026-12-08 |
+| 모델 서버 | 각자 PC의 **Ollama** (OpenAI 호환 API). 팀 RunPod은 `.env` `VOC_MODEL_PROFILE=runpod`으로 전환 (2026-12-11) | 2026-12-08 |
 | 모델 역할 | `agent`(판단·도구 선택) / `answer`(답변 작성) / `vision` / `embedding` 4개를 설정에서 분리. agent·answer는 같은 모델일 수도, 다른 모델일 수도 있음 | 2026-12-08 |
 | 모델 설정 위치 | **`config.yaml`만** (관리자 화면은 조회만, DB에 저장하지 않음) | 2026-12-08 |
 | 답변 스트리밍 | 넣는다 (SSE) — 우선순위 낮음 | 2026-12-08 |
@@ -100,7 +100,7 @@
      │                                                     check_available_slots · create_booking · list_my_bookings
      ▼
  모델 게이트웨이 (역할 → 모델 서버 → 모델)  ── OpenAI 호환 HTTP ──▶ Ollama (각자 PC :11434)
-                                                                 └▶ (추후) RunPod 등 클라우드 GPU
+                                                                 └▶ 팀 RunPod (VOC_MODEL_PROFILE=runpod)
 ```
 
 ## AI 모델 연결
@@ -157,6 +157,9 @@ fake_mode: false                   # true면 모든 역할을 규칙 기반 가�
 - 다르게 쓰는 대표적인 경우: agent를 작은 로컬 모델로 두고, answer만 클라우드 GPU의 큰 모델로 둔다 (말투·문장 품질 개선).
 
 ### 클라우드 GPU 확장 (RunPod 등)
+- **현재 구현 (2026-12-11): 개인 `.env`의 모델 프로필.** `VOC_MODEL_PROFILE=local|runpod`. `runpod`이면 `config.py`가 `ai.base_url`·`api_key`·`chat_model`·`vision_model`을 `RUNPOD_*` 값으로 바꾸고 임베딩도 같은 서버로 보낸다(모델명은 `config.yaml`의 `bge-m3` 그대로 → 로컬과 오가도 재색인 없음). 필수 값(`RUNPOD_BASE_URL`·`RUNPOD_API_KEY`·`RUNPOD_CHAT_MODEL`)이 비면 시작 시 오류. 주소·토큰은 팀원마다 `.env`에만 둔다. 사용법: 루트 `RUNPOD.md`.
+- runpod 프로필에서는 LLM 오류 시 규칙 기반 대체(`_fake_plan`)를 하지 않고 503으로 알린다(고객·비회원·종합 테스트 동일). 고객 상담은 방금 저장한 질문·첨부·제목을 되돌려, 답 없는 질문이 다음 문맥에 섞이지 않게 한다. local 프로필은 기존처럼 규칙 기반으로 대체.
+- 아래 `model_servers` 역할별 서버 구조는 목표 설계로 남겨 둔다(아직 역할 분리 전).
 - `model_servers`에 서버를 하나 추가하고, 원하는 역할의 `server`를 바꾸면 된다. 코드는 바꾸지 않는다.
 - RunPod은 vLLM 워커가 OpenAI 호환 주소를 제공한다. Ollama를 Pod에 올려도 같은 `/v1` 형식이다.
 - 개인정보(NFR-08): 요구사항은 "로컬 또는 **팀이 운영하는** 모델 서버"만 허용한다. 팀 계정의 RunPod은 허용 범위로 보되, 외부 AI API(OpenAI·Claude 등)는 쓰지 않는다.

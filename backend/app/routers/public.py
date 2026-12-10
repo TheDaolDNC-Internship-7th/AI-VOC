@@ -209,7 +209,7 @@ def route_turn(body: RouteTurnIn):
     try:
         response = ai.chat(prompt, company_id=None, tool_tag="service-router")
     except ai.AIError as exc:
-        raise HTTPException(503, "서비스 안내 AI에 연결할 수 없습니다. Ollama와 설정된 모델 상태를 확인해 주세요.") from exc
+        raise HTTPException(503, "서비스 안내 AI에 연결할 수 없습니다. 모델 서버와 설정된 모델 상태를 확인해 주세요.") from exc
 
     result = _parse_route(response.get("content") or "")
     if not result or result.get("action") not in ("ask", "connect", "out_of_scope"):
@@ -317,6 +317,8 @@ async def guest_chat(company_id: int, request: Request, text: str = Form(""), hi
     try:
         r = await run_in_threadpool(agent.respond, company, GUEST, None, text, img_path, history=past,
                                     progress_id=request_id)  # 다른 요청(준비 단계 조회 등)이 막히지 않게 스레드에서 실행
+    except ai.AIError as e:
+        raise HTTPException(503, "상담 모델 호출에 실패했습니다. 모델 서버와 설정을 확인해 주세요.") from e
     except Exception as e:  # noqa: BLE001
         audit.log("chat.message", user=GUEST, target=f"company:{company['id']}", result="fail", detail=f"비회원 · {e}")
         r = {"content": "일시적인 오류로 답변하지 못했습니다. 잠시 후 다시 시도해 주세요.", "trace": [], "sources": [],
