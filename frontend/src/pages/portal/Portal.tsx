@@ -45,6 +45,7 @@ export default function Portal({ hash, account }: { hash: string; account: Accou
   }, [drawer, closeDrawer])
 
   const m = hash.match(/^\/chat\/(new\/)?(\d+)$/)
+  useEffect(() => { if (hash !== '/') setRouterMsgs([]) }, [hash])
   const companyId = m && m[1] ? Number(m[2]) : null
   const convId = m && !m[1] ? Number(m[2]) : null
 

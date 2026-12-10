@@ -8,18 +8,8 @@ import { Icon, useToast } from '../../components/ui'
 import { go } from '../../lib/router'
 import type { PublicCompany } from '../../lib/routerAgent'
 import MessageList from '../customer/MessageList'
-import { handoffKey } from './RouterChat'
 
 interface Conv { id: number; title: string; company: { id: number; name: string; category: string; phone: string; tools: string[] }; messages: Message[] }
-
-/** 비회원 상담 내용: 서버에 저장하지 않고 이 탭(sessionStorage)에만 둔다. 탭을 닫거나 로그인하면 사라진다 (App 의 clearChatSession). */
-const guestKey = (companyId: number) => `voc.guest.${companyId}`
-const loadGuest = (companyId: number | null): Message[] => {
-  if (!companyId) return []
-  try { return JSON.parse(sessionStorage.getItem(guestKey(companyId)) || '[]') } catch { return [] }
-}
-const saveGuest = (companyId: number, list: Message[]) =>
-  sessionStorage.setItem(guestKey(companyId), JSON.stringify(list.map((m) => ({ ...m, image_url: null }))))  // 첨부 미리보기 주소는 탭 안에서만 유효
 
 const nowTs = () => { const d = new Date(); return `0000-00-00 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }
 
@@ -30,13 +20,8 @@ export default function CompanyChat({ companyId, convId, companies, account, onS
 }) {
   const [conv, setConv] = useState<Conv | null>(null)
   const [pending, setPending] = useState<Message[]>([])
-  const [guestMsgs, setGuestMsgs] = useState<Message[]>(() => (account.user ? [] : loadGuest(companyId)))
-  const [text, setText] = useState(() => {
-    if (!companyId) return ''
-    const v = sessionStorage.getItem(handoffKey(companyId)) ?? ''
-    sessionStorage.removeItem(handoffKey(companyId))
-    return v
-  })
+  const [guestMsgs, setGuestMsgs] = useState<Message[]>([])
+  const [text, setText] = useState('')
   const [image, setImage] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
   const prog = useAnswerProgress()  // 답변 대기 단계 (질문 이해 → 매뉴얼 검색 → 답변 작성)
@@ -77,7 +62,7 @@ export default function CompanyChat({ companyId, convId, companies, account, onS
     try {
       const reply = await api.post<Message>(`/api/public/companies/${companyId}/chat`, fd)
       const next = [...guestMsgs, mine, { ...reply, id: -Date.now() - 1, created_at: nowTs() }]
-      setGuestMsgs(next); saveGuest(companyId, next); setPending([])
+      setGuestMsgs(next); setPending([])
     } catch (e) { toast((e as Error).message, true); setPending([]); setText(t) } finally { setBusy(false); prog.stop() }
   }
 

@@ -380,10 +380,14 @@ table.tbl { width: 100%; border-collapse: separate; border-spacing: 0; backgroun
 .choice { border: 1px solid var(--border-strong); background: #fff; border-radius: 99px; padding: 6px 14px; font-size: 13.5px; cursor: pointer; transition: border-color .15s, color .15s; }
 .choice:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
 .choice:disabled { opacity: .5; cursor: default; }
+.route-choices { margin-top: 2px; }
+.route-choices .route-choice { border-color: #8bc9b8; color: #176b5b; background: #eaf7f3; font-weight: 600; }
+.route-choices .route-choice:hover:not(:disabled) { border-color: #39917e; color: #104e43; background: #d8f0e9; }
 .handoff { width: 220px; }
 .handoff p { margin: 0 0 8px; font-size: 12px; color: var(--text-2); }
 .handoff .progress i { animation-duration: 5s; }
 .handoff .choice { margin-top: 8px; }
+.handoff-cancelled { color: var(--text-3); font-size: 11px; }
 .progress { height: 3px; border-radius: 99px; background: #e3e4f6; overflow: hidden; }
 .progress i { display: block; height: 100%; width: 100%; border-radius: inherit; background: var(--brand-grad); transform-origin: left; animation: load 1.5s var(--ease) forwards; }
 .att-chip { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--text-2); background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 6px 8px 6px 6px; align-self: flex-start; max-width: 360px; animation: pop .2s var(--ease) both; }
