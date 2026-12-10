@@ -11,6 +11,8 @@ interface Props {
   open: boolean; onToggle: () => void; companies: PublicCompany[]; convs: ConvItem[]
   user: User | null; onLogin: () => void; activeConv: number | null; activeCompany: number | null
   onConvsChange: () => void; onNew: () => void
+  drawer?: boolean          // 모바일: 화면 위로 밀려 나오는 서랍 (Portal 이 열고 닫는다)
+  onNavigate?: () => void   // 업체·대화를 고르면 부른다 (모바일 서랍 닫기)
 }
 
 /** 대화 기록을 '오늘 / 지난 7일 / 이전'으로 묶는다 (updated_at: 'YYYY-MM-DD HH:MM:SS'). */
@@ -42,7 +44,7 @@ export default function Sidebar(p: Props) {
   const convs = p.convs.filter((c) => !term || `${c.title} ${c.company_name}`.toLowerCase().includes(term))
 
   const fold = (cat: string) => setUnfolded((s) => { const n = new Set(s); if (n.has(cat)) n.delete(cat); else n.add(cat); return n })
-  const newChat = () => { p.onNew(); go('/') }
+  const newChat = () => { p.onNew(); go('/'); p.onNavigate?.() }
 
   const remove = async (id: number) => {
     if (!confirm('이 상담 내역을 삭제할까요?')) return
@@ -64,13 +66,14 @@ export default function Sidebar(p: Props) {
     )
   }
   return (
-    <aside className="side" aria-label="사이드바">
+    <aside id="portal-side" className={`side ${p.drawer ? 'drawer' : ''}`} aria-label={p.drawer ? '메뉴' : '사이드바'}
+      {...(p.drawer ? { role: 'dialog', 'aria-modal': true } : {})}>
       <div className="side-head">
         <button className="brand" onClick={newChat} aria-label="AI VOC 처음으로">
           <span className="brand-mark"><Icon name="sparkles" size={16} /></span>AI VOC
         </button>
         <span className="spacer" />
-        <button className="icon-btn" title="사이드바 닫기" aria-label="사이드바 닫기" onClick={p.onToggle}><Icon name="panel" size={18} /></button>
+        <button className="icon-btn" title={p.drawer ? '메뉴 닫기' : '사이드바 닫기'} aria-label={p.drawer ? '메뉴 닫기' : '사이드바 닫기'} onClick={p.onToggle}><Icon name={p.drawer ? 'x' : 'panel'} size={18} /></button>
       </div>
       <button className="side-new" onClick={newChat}><Icon name="plus" size={16} />새 문의</button>
       <label className="side-search">
@@ -91,7 +94,7 @@ export default function Sidebar(p: Props) {
               </button>
               <div className={`tree-items ${opened ? 'open' : ''}`}>
                 {opened && list.map((c) => (
-                  <button key={c.id} className={`tree-item ${p.activeCompany === c.id ? 'on' : ''}`} title={c.description} onClick={() => go(`/chat/new/${c.id}`)}>
+                  <button key={c.id} className={`tree-item ${p.activeCompany === c.id ? 'on' : ''}`} title={c.description} onClick={() => { go(`/chat/new/${c.id}`); p.onNavigate?.() }}>
                     {c.name}
                   </button>
                 ))}
@@ -113,7 +116,7 @@ export default function Sidebar(p: Props) {
             <div className="side-sub">{label}</div>
             {list.map((c) => {
               return (
-                <div key={c.id} className={`side-conv ${c.id === p.activeConv ? 'on' : ''}`} onClick={() => go(`/chat/${c.id}`)}>
+                <div key={c.id} className={`side-conv ${c.id === p.activeConv ? 'on' : ''}`} onClick={() => { go(`/chat/${c.id}`); p.onNavigate?.() }}>
                   <div className="conv-text">
                     {editId === c.id ? (
                       <input className="input ti-edit" autoFocus value={editTitle} maxLength={50} aria-label="대화 제목"

@@ -50,7 +50,7 @@
 }
 
 * { box-sizing: border-box; }
-body { margin: 0; min-width: 1100px; }
+body { margin: 0; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { -webkit-tap-highlight-color: transparent; }
 a { color: var(--primary); text-decoration: none; }
@@ -308,7 +308,7 @@ table.tbl { width: 100%; border-collapse: separate; border-spacing: 0; backgroun
 /* ==========================================================================
    대문(포털)
    ========================================================================== */
-.portal { display: flex; height: 100vh; background: var(--surface); overflow: hidden; }
+.portal { display: flex; height: 100vh; height: 100dvh; background: var(--surface); overflow: hidden; }  /* dvh: 휴대폰 주소창을 뺀 실제 높이 */
 
 /* 사이드바 */
 .side { width: 288px; flex: none; display: flex; flex-direction: column; padding: 14px 12px 10px; background: #f7f7fb; border-right: 1px solid var(--border); animation: side-in .25s var(--ease) both; }
@@ -346,6 +346,7 @@ table.tbl { width: 100%; border-collapse: separate; border-spacing: 0; backgroun
 /* 대문 본문 */
 .portal-main { flex: 1; position: relative; display: flex; flex-direction: column; min-width: 0; }
 .portal-top { position: absolute; top: 14px; right: 20px; z-index: 20; }
+.mobile-bar, .drawer-bg { display: none; }
 
 /* 첫 화면 */
 .hero { flex: 1; overflow-y: auto; display: flex; flex-direction: column; align-items: center; padding: 30vh 24px 48px; background: #fff radial-gradient(ellipse 90% 75% at 50% -10%, #dde1ff 0%, #eceeff 40%, rgba(255, 255, 255, 0) 80%) no-repeat; }
@@ -394,7 +395,7 @@ table.tbl { width: 100%; border-collapse: separate; border-spacing: 0; backgroun
 /* ==========================================================================
    관리 화면 (업체·시스템)
    ========================================================================== */
-.manage { min-height: 100vh; background: var(--bg); }
+.manage { min-height: 100vh; background: var(--bg); min-width: 1100px; }  /* 반응형 2단계 전까지 관리 화면은 데스크톱 폭 유지 */
 .manage-bar { display: flex; align-items: center; gap: 14px; height: 60px; padding: 0 20px; background: rgba(255, 255, 255, .88); backdrop-filter: blur(10px); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 25; }
 .bar-sep { width: 1px; height: 22px; background: var(--border-strong); }
 .workspace { font-weight: 700; color: var(--text); }
@@ -461,3 +462,72 @@ table.tbl { width: 100%; border-collapse: separate; border-spacing: 0; backgroun
 .trace-panel .kv > span:first-child { flex: none; color: var(--text-3); }
 .trace-panel .kv code { white-space: pre-wrap; word-break: break-all; }
 .fail-tag { margin-left: 6px; font-size: 11px; color: var(--err); font-weight: 700; }
+
+/* ==========================================================================
+   반응형 — 1단계: 고객 화면(대문·상담·로그인). 관리 화면은 2단계.
+   태블릿(≤1024px)은 배치를 유지하고 여백만 줄이고, 모바일(≤640px)은 사이드바를 서랍으로 바꾼다.
+   ========================================================================== */
+@media (max-width: 1024px) {
+  .conv-head { padding-right: 230px; }   /* 오른쪽 위 계정 영역과 겹치지 않게 (데스크톱 300px) */
+}
+
+/* 터치 기기: 마우스를 올려야 보이던 버튼을 항상 보이고, 누르기 쉬운 크기로 */
+@media (hover: none) {
+  .conv-actions { display: inline-flex; }
+  .icon-btn.xs { width: 34px; height: 34px; }
+}
+
+@media (max-width: 640px) {
+  /* 위쪽 바: ☰ · AI VOC · 계정 */
+  .mobile-bar { display: flex; align-items: center; gap: 6px; flex: none; height: 56px; padding: env(safe-area-inset-top) 10px 0 6px;
+    box-sizing: content-box; background: rgba(255, 255, 255, .92); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); z-index: 20; }
+  .mobile-bar .icon-btn { width: 44px; height: 44px; color: var(--text-2); }
+  .portal-top { display: none; }
+  .account-wrap > .btn.ghost { display: none; }   /* 관리 화면 바로가기는 계정 메뉴 안에도 있다 */
+  .menu { width: min(290px, calc(100vw - 20px)); }
+
+  /* 사이드바 → 왼쪽 서랍 */
+  .side.drawer { position: fixed; top: 0; bottom: 0; left: 0; z-index: 45; width: min(86vw, 320px);
+    padding: calc(14px + env(safe-area-inset-top)) 12px calc(10px + env(safe-area-inset-bottom));
+    box-shadow: var(--shadow-lg); animation: drawer-in .24s var(--ease) both; }
+  .drawer-bg { display: block; position: fixed; inset: 0; z-index: 44; background: rgba(15, 17, 40, .42); animation: fade .2s ease both; }
+  .side.drawer .icon-btn { width: 44px; height: 44px; }
+  .side.drawer .side-search { height: 44px; }
+  .side.drawer .side-search input { font-size: 16px; }   /* iPhone: 16px 미만 입력칸은 누르면 화면이 확대된다 */
+  .side.drawer .side-new { padding: 12px; }
+  .side.drawer .tree-cat, .side.drawer .tree-item { min-height: 44px; }
+  .side.drawer .side-conv { min-height: 52px; }
+
+  /* 첫 화면 */
+  .hero { padding: 14vh 16px 24px; }
+  .hero h1 { font-size: 26px; }
+  .hero-sub { font-size: 14.5px; }
+  .hero-input { margin-top: 28px; }
+
+  /* 채팅 */
+  .conv-head { padding: 10px 14px; }
+  .conv-body { padding: 16px 12px 12px; gap: 14px; }
+  .msg, .conv-body .msg { max-width: 94%; }
+  .msg .avatar { display: none; }   /* 좁은 폭에서는 말풍선 폭을 우선 */
+  .msg img.att { max-width: 100%; }
+  .bubble { padding: 10px 13px; }
+  .inline-note { flex-wrap: wrap; justify-content: center; text-align: center; border-radius: 12px; }
+  .conv-input { width: calc(100% - 20px); margin: 0 auto calc(10px + env(safe-area-inset-bottom)); }
+  .att-chip { max-width: 100%; }
+  .prompt textarea, .prompt.lg textarea { font-size: 16px; }
+  .prompt .send, .prompt.lg .send { width: 42px; height: 42px; }
+  .prompt .icon-btn { width: 42px; height: 42px; }
+  .choice { padding: 9px 16px; }
+
+  /* 창(로그인 등) → 아래에서 올라오는 시트 */
+  .modal-bg { display: flex; align-items: flex-end; }
+  .modal { width: 100%; max-width: 100%; box-sizing: border-box; max-height: 90dvh; border-radius: 18px 18px 0 0; padding-bottom: env(safe-area-inset-bottom); animation: sheet-in .26s var(--ease) both; }
+  .acct-list { min-height: 0; max-height: 52dvh; }
+  .acct { min-height: 52px; }
+  .role-pick button { min-height: 40px; }
+
+  /* 알림: 입력창을 가리지 않게 위로 */
+  .toast { bottom: calc(92px + env(safe-area-inset-bottom)); max-width: calc(100vw - 24px); width: max-content; }
+}
+@keyframes drawer-in { from { transform: translateX(-100%); } to { transform: none; } }
+@keyframes sheet-in { from { transform: translateY(100%); } to { transform: none; } }
