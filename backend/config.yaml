@@ -11,7 +11,7 @@ storage:
   log_dir: logs
 
 upload:
-  max_mb: 20
+  max_mb: 50
   manual_exts: [".txt", ".md", ".pdf", ".hwp", ".hwpx", ".png", ".jpg", ".jpeg", ".webp"]
   chat_image_exts: [".png", ".jpg", ".jpeg", ".webp"]
 
@@ -23,6 +23,10 @@ guest_chat:                   # 비회원 업체 상담 (대화를 저장하지 
 pdf_ocr:
   enabled: true
   dpi: 180                    # 스캔 페이지 OCR 해상도 (속도와 인식률 절충)
+
+pdf_layout:
+  enabled: true               # 표·그림 영역을 찾고 의미만 임베딩 (스캔 페이지는 페이지당 비전 호출 1회 추가)
+  max_regions_per_page: 12
 
 pdf_images:
   # PDF 안 그림마다 비전 모델(ai.vision_model)로 1~2문장 설명을 만든다. 그림이 많은 PDF는 CPU 에서 등록이 가장 오래 걸리는 단계.
