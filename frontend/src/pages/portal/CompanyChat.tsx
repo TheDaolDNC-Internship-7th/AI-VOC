@@ -11,14 +11,25 @@ import { handoffKey } from './RouterChat'
 
 interface Conv { id: number; title: string; company: { id: number; name: string; category: string; phone: string; tools: string[] }; messages: Message[] }
 
+/** 비회원 상담 내용: 서버에 저장하지 않고 이 탭(sessionStorage)에만 둔다. 탭을 닫거나 로그인하면 사라진다. */
+const guestKey = (companyId: number) => `voc.guest.${companyId}`
+const loadGuest = (companyId: number | null): Message[] => {
+  if (!companyId) return []
+  try { return JSON.parse(sessionStorage.getItem(guestKey(companyId)) || '[]') } catch { return [] }
+}
+const saveGuest = (companyId: number, list: Message[]) =>
+  sessionStorage.setItem(guestKey(companyId), JSON.stringify(list.map((m) => ({ ...m, image_url: null }))))  // 첨부 미리보기 주소는 탭 안에서만 유효
+
 const nowTs = () => { const d = new Date(); return `0000-00-00 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }
 
-/** 업체 AI 상담원 채팅. companyId = 새 상담(첫 메시지를 보낼 때 대화가 만들어짐), convId = 저장된 상담. */
+/** 업체 AI 상담원 채팅. companyId = 새 상담(첫 메시지를 보낼 때 대화가 만들어짐), convId = 저장된 상담.
+ *  비로그인이면 비회원 상담: 서버에 저장하지 않고 이전 대화를 매번 함께 보낸다 (POST /api/public/companies/{id}/chat). */
 export default function CompanyChat({ companyId, convId, companies, account, onSent }: {
   companyId: number | null; convId: number | null; companies: PublicCompany[]; account: Account; onSent: () => void
 }) {
   const [conv, setConv] = useState<Conv | null>(null)
   const [pending, setPending] = useState<Message[]>([])
+  const [guestMsgs, setGuestMsgs] = useState<Message[]>(() => (account.user ? [] : loadGuest(companyId)))
   const [text, setText] = useState(() => {
     if (!companyId) return ''
     const v = sessionStorage.getItem(handoffKey(companyId)) ?? ''
@@ -40,20 +51,45 @@ export default function CompanyChat({ companyId, convId, companies, account, onS
     api.get<Conv>(`/api/customer/conversations/${convId}`).then(setConv).catch(() => setMissing(true))
   }, [convId, user?.id])
 
+  // 비회원으로 상담하다 로그인하면, 비회원 대화는 옮기지 않고 새 상담으로 시작한다.
+  useEffect(() => {
+    if (!user || !companyId || !sessionStorage.getItem(guestKey(companyId))) return
+    sessionStorage.removeItem(guestKey(companyId))
+    setGuestMsgs([])
+    toast('로그인했어요. 비회원 상담 내용은 옮겨지지 않고 새 상담으로 시작합니다.')
+  }, [user?.id, companyId, toast])
+
   const pub = companies.find((c) => c.id === (conv?.company.id ?? companyId))
   const name = conv?.company.name ?? pub?.name ?? ''
   const category = conv?.company.category ?? pub?.category ?? ''
   const tools = conv?.company.tools ?? pub?.tools ?? []
   const greeting: Message = { id: 0, role: 'assistant', content: pub?.greeting || `안녕하세요, ${name} AI 상담원입니다. 무엇을 도와드릴까요?`, trace: [], sources: [], created_at: '' }
-  const messages = [...(conv ? conv.messages : [greeting]), ...pending]
+  const messages = [...(conv ? conv.messages : [greeting, ...(user ? [] : guestMsgs)]), ...pending]
   useEffect(() => { bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight, behavior: 'smooth' }) }, [messages.length, busy])
 
   const clearImage = () => { setImage(null); if (fileRef.current) fileRef.current.value = '' }
 
+  const sendGuest = async (t: string) => {
+    if (!companyId) return
+    const mine: Message = { id: -Date.now(), role: 'user', content: t, image_url: imageUrl || null, trace: [], sources: [], created_at: nowTs() }
+    const fd = new FormData()
+    fd.append('text', t)
+    if (image) fd.append('image', image)
+    // 이전 대화: 고객 말·답변 내용과, 답변이 추가 정보를 물었는지(trace)만 보낸다. 인사말은 빼고 보낸다.
+    fd.append('history', JSON.stringify(guestMsgs.map((m) => ({ role: m.role, content: m.content, ...(m.role === 'assistant' ? { trace: m.trace } : {}) }))))
+    setPending([mine])
+    setText(''); clearImage(); setBusy(true)
+    try {
+      const reply = await api.post<Message>(`/api/public/companies/${companyId}/chat`, fd)
+      const next = [...guestMsgs, mine, { ...reply, id: -Date.now() - 1, created_at: nowTs() }]
+      setGuestMsgs(next); saveGuest(companyId, next); setPending([])
+    } catch (e) { toast((e as Error).message, true); setPending([]); setText(t) } finally { setBusy(false) }
+  }
+
   const send = async (override?: string) => {
     const t = (override ?? text).trim()
     if (busy || (!t && !image)) return
-    if (!user) { toast('상담을 시작하려면 로그인하세요. 입력한 내용은 그대로 남아 있어요.'); account.onLogin(); return }
+    if (!user) return sendGuest(t)
     const fd = new FormData()
     fd.append('text', t)
     if (image) fd.append('image', image)
@@ -87,7 +123,10 @@ export default function CompanyChat({ companyId, convId, companies, account, onS
       </header>
       <div className="conv-body" ref={bodyRef}>
         {!user && (
-          <div className="inline-note">메시지를 보내려면 로그인이 필요합니다.</div>
+          <div className="inline-note">
+            비회원 상담은 저장되지 않아요. 로그인하면 상담 내역이 남습니다.
+            <button className="link-btn" onClick={account.onLogin}>로그인</button>
+          </div>
         )}
         {user && user.role !== 'customer' && (
           <div className="inline-note">내부 상담입니다. 업체 상담 현황에 '내부'로 표시되고 대화 수 통계에서는 빠집니다.</div>

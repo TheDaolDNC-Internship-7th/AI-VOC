@@ -19,7 +19,7 @@ import re
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .. import config, db
 from . import ai, audit, rag
@@ -58,8 +58,9 @@ def enabled_tools(company: dict) -> list[str]:
 class Ctx:
     """한 번의 상담 요청 동안 도구들이 공유하는 상태."""
 
-    def __init__(self, company: dict, customer: dict, conv_id: int, text: str, image: Path | None):
-        self.company, self.customer, self.conv_id = company, customer, conv_id
+    def __init__(self, company: dict, customer: dict, conv_id: int | None, text: str, image: Path | None):
+        self.company, self.customer, self.conv_id = company, customer, conv_id  # conv_id None = 비회원(저장 안 함)
+        self.pending_question: str | None = None  # 직전 답변에서 추가 정보를 물었다면 그 원 질문
         self.text, self.image = text, image
         self.trace: list[dict] = []
         self.sources: list[dict] = []
@@ -145,13 +146,9 @@ def _needs_manual_search(text: str, history: list[dict] | None = None) -> bool:
     return False
 
 
-def _pending_rag_question(conv_id: int) -> str | None:
-    """직전 응답에서 추가 정보를 물었는지 확인하고, 원 질문을 돌려준다."""
-    assistant = db.one("SELECT id, trace FROM messages WHERE conversation_id = ? AND role = 'assistant' ORDER BY id DESC LIMIT 1",
-                       (conv_id,))
-    if not assistant:
-        return None
-    clarifications = [t for t in db.jload(assistant.get("trace"), []) if t.get("tool") == "clarify"]
+def _pending_from_trace(trace: list, prev_user: Callable[[], str | None]) -> str | None:
+    """직전 답변의 trace 에 추가 정보 요청(clarify)이 있으면 원 질문을 돌려준다. prev_user = 그 답변 직전 고객 말."""
+    clarifications = [t for t in trace if isinstance(t, dict) and t.get("tool") == "clarify"]
     if not clarifications:
         return None
     args = clarifications[-1].get("args") or {}
@@ -159,9 +156,30 @@ def _pending_rag_question(conv_id: int) -> str | None:
         return str(args["query"])
     if args.get("image_description"):
         return f"첨부 이미지 분석: {args['image_description']}"
-    user = db.one("SELECT content FROM messages WHERE conversation_id = ? AND role = 'user' AND id < ? ORDER BY id DESC LIMIT 1",
-                  (conv_id, assistant["id"]))
-    return (user or {}).get("content") or None
+    return prev_user() or None
+
+
+def _pending_rag_question(conv_id: int) -> str | None:
+    """저장된 대화: 직전 응답에서 추가 정보를 물었는지 확인하고, 원 질문을 돌려준다."""
+    assistant = db.one("SELECT id, trace FROM messages WHERE conversation_id = ? AND role = 'assistant' ORDER BY id DESC LIMIT 1",
+                       (conv_id,))
+    if not assistant:
+        return None
+
+    def prev_user() -> str | None:
+        user = db.one("SELECT content FROM messages WHERE conversation_id = ? AND role = 'user' AND id < ? ORDER BY id DESC LIMIT 1",
+                      (conv_id, assistant["id"]))
+        return (user or {}).get("content")
+    return _pending_from_trace(db.jload(assistant.get("trace"), []), prev_user)
+
+
+def _pending_from_history(history: list[dict]) -> str | None:
+    """비회원 대화(화면이 보낸 이력): 마지막 답변의 trace 로 같은 판단을 한다."""
+    for i in range(len(history) - 1, -1, -1):
+        if history[i].get("role") == "assistant":
+            before = [h for h in history[:i] if h.get("role") == "user"]
+            return _pending_from_trace(history[i].get("trace") or [], lambda: before[-1]["content"] if before else None)
+    return None
 
 
 def _weak_or_ambiguous_search(ctx: Ctx, query: str) -> bool:
@@ -290,7 +308,7 @@ def _llm_run(ctx: Ctx, history: list[dict]) -> str:
                               "ms": 0, "summary": "이미지가 업체 매뉴얼과 관련 있는지 확인되지 않음"})
             return ("사진은 확인했지만 이 업체의 제품이나 서비스와 관련된 내용인지는 찾지 못했습니다. "
                     "어떤 제품·서비스에 관한 문의인지, 사진에서 확인이 필요한 점을 함께 알려주시겠어요?")
-    pending_question = _pending_rag_question(ctx.conv_id)
+    pending_question = ctx.pending_question
     retrieval_query = f"{pending_question}\n추가 정보: {ctx.text}" if pending_question else ctx.text
     if pending_question:
         if "search_manual" not in enabled:
@@ -350,7 +368,10 @@ def _llm_run(ctx: Ctx, history: list[dict]) -> str:
 
 # ============================================================ 진입점
 
-def respond(company: dict, customer: dict, conv_id: int, text: str, image: Path | None) -> dict:
+def respond(company: dict, customer: dict, conv_id: int | None, text: str, image: Path | None,
+            history: list[dict] | None = None) -> dict:
+    """conv_id 가 있으면 저장된 대화에서 이전 대화를 읽는다.
+    비회원 상담(conv_id=None)은 화면이 보낸 이전 대화 history([{role, content, trace?}], 이번 메시지 제외)를 쓴다."""
     ctx = Ctx(company, customer, conv_id, text, image)
     t0 = time.perf_counter()
     if ai.mode() == "fake":
@@ -360,13 +381,18 @@ def respond(company: dict, customer: dict, conv_id: int, text: str, image: Path 
                     tokens_in=audit.approx_tokens(text) + 300, tokens_out=audit.approx_tokens(content),
                     latency_ms=int((time.perf_counter() - t0) * 1000) + 3)
     else:
-        rows = db.all("""SELECT role, content FROM messages
-                         WHERE conversation_id = ? AND content IS NOT NULL
-                           AND id < (SELECT MAX(id) FROM messages WHERE conversation_id = ? AND role = 'user')
-                         ORDER BY id DESC LIMIT 8""", (conv_id, conv_id))
-        history = [{"role": r["role"], "content": r["content"]} for r in reversed(rows)]
+        if conv_id is None:
+            ctx.pending_question = _pending_from_history(history or [])
+            llm_history = [{"role": h["role"], "content": h["content"]} for h in (history or [])[-8:] if h.get("content")]
+        else:
+            ctx.pending_question = _pending_rag_question(conv_id)
+            rows = db.all("""SELECT role, content FROM messages
+                             WHERE conversation_id = ? AND content IS NOT NULL
+                               AND id < (SELECT MAX(id) FROM messages WHERE conversation_id = ? AND role = 'user')
+                             ORDER BY id DESC LIMIT 8""", (conv_id, conv_id))
+            llm_history = [{"role": r["role"], "content": r["content"]} for r in reversed(rows)]
         try:
-            content = _llm_run(ctx, history)
+            content = _llm_run(ctx, llm_history)
         except ai.AIError as e:
             audit.log("agent.llm", user=customer, target=f"company:{company['id']}", result="fail", detail=str(e))
             ctx.trace.append({"tool": "fallback", "label": "LLM 오류 → 규칙 기반 대체", "args": {}, "ok": False,
