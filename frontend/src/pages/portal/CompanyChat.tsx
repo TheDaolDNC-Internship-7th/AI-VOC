@@ -11,7 +11,7 @@ import { handoffKey } from './RouterChat'
 
 interface Conv { id: number; title: string; company: { id: number; name: string; category: string; phone: string; tools: string[] }; messages: Message[] }
 
-/** 비회원 상담 내용: 서버에 저장하지 않고 이 탭(sessionStorage)에만 둔다. 탭을 닫거나 로그인하면 사라진다. */
+/** 비회원 상담 내용: 서버에 저장하지 않고 이 탭(sessionStorage)에만 둔다. 탭을 닫거나 로그인하면 사라진다 (App 의 clearChatSession). */
 const guestKey = (companyId: number) => `voc.guest.${companyId}`
 const loadGuest = (companyId: number | null): Message[] => {
   if (!companyId) return []
@@ -50,14 +50,6 @@ export default function CompanyChat({ companyId, convId, companies, account, onS
     if (!user) { setMissing(true); return }
     api.get<Conv>(`/api/customer/conversations/${convId}`).then(setConv).catch(() => setMissing(true))
   }, [convId, user?.id])
-
-  // 비회원으로 상담하다 로그인하면, 비회원 대화는 옮기지 않고 새 상담으로 시작한다.
-  useEffect(() => {
-    if (!user || !companyId || !sessionStorage.getItem(guestKey(companyId))) return
-    sessionStorage.removeItem(guestKey(companyId))
-    setGuestMsgs([])
-    toast('로그인했어요. 비회원 상담 내용은 옮겨지지 않고 새 상담으로 시작합니다.')
-  }, [user?.id, companyId, toast])
 
   const pub = companies.find((c) => c.id === (conv?.company.id ?? companyId))
   const name = conv?.company.name ?? pub?.name ?? ''

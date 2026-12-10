@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { getUser, setUser } from './api/client'
 import type { User } from './api/types'
 import LoginModal from './components/LoginModal'
+import { useToast } from './components/ui'
+import { clearChatSession } from './lib/chatSession'
 import { go, useHash } from './lib/router'
 import ManageShell, { manageHome } from './pages/manage/ManageShell'
 import Portal from './pages/portal/Portal'
@@ -16,8 +18,17 @@ export default function App() {
   const [hash] = useHash()
   const [loginOpen, setLoginOpen] = useState(false)
 
-  const login = (u: User) => { setUser(u); setU(u); setLoginOpen(false) }
-  const logout = () => { setUser(null); setU(null); go('/') }
+  const toast = useToast()
+
+  // 로그인·로그아웃하면 화면을 처음 상태로 되돌린다: 이 탭의 상담 상태(비회원 대화·라우팅 대화·넘길 문의)를 비우고,
+  // 대문 첫 화면으로 간다. 대문은 사용자별 key 로 다시 그려져 사이드바 기록·입력 내용도 새로 시작한다.
+  const resetScreen = () => { clearChatSession(); go('/') }
+  const login = (u: User) => {
+    setUser(u); setU(u); setLoginOpen(false)
+    resetScreen()
+    toast(`${u.name}님, 로그인했습니다.`)
+  }
+  const logout = () => { setUser(null); setU(null); resetScreen() }
 
   // 예전 주소(#/customer/…, #/company/…, #/admin/…)로 들어오면 새 구조로 보낸다.
   useEffect(() => {
@@ -36,7 +47,7 @@ export default function App() {
     <>
       {isManage && user && manageHome(user)
         ? <ManageShell user={user} hash={hash} account={account} />
-        : <Portal hash={hash} account={account} />}
+        : <Portal key={user?.id ?? 'guest'} hash={hash} account={account} />}
       {loginOpen && <LoginModal onLogin={login} onClose={() => setLoginOpen(false)} />}
     </>
   )
