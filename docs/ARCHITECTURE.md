@@ -25,7 +25,7 @@
 | 백엔드 | FastAPI + uvicorn (`backend/`, 포트 8000). API 26개 (IF-01~27 대응), 동기 방식, SQL 직접 작성 |
 | DB 연결 | **PostgreSQL** (psycopg 3 + `psycopg_pool` 연결 풀, 1~10개). `backend/app/db.py` — 함수 호출마다 연결을 빌려 쓰고 성공이면 commit, 예외면 rollback. `?` → `%s` 변환으로 프로토타입 SQL 재사용 |
 | 스키마 | 테이블 9개. **정의는 `backend/app/schema.sql` 한 곳**. 백엔드 시작 때 `db.init()`이 실행(`IF NOT EXISTS`, 여러 번 실행해도 안전). 확장(vector, pg_trgm)도 이 파일이 설치해 기존 볼륨에도 적용. `knowledge_chunks`에 `chunk_type`(text/table/image)·`embedding_vector vector(1024)`를 `ADD COLUMN IF NOT EXISTS`로 추가하고, `meta`가 TEXT면 시작 때 JSONB로 바꾼다. 옛 `embedding TEXT` 컬럼은 남아 있지만 쓰지 않음. 마이그레이션 도구 없음 |
-| 시드 | 데모 업체·사용자·매뉴얼·30일 사용량 생성. 기존 DB에도 빠진 항목만 채우고, 벡터가 없는 데모 문서는 다시 색인. 사용량이 이미 있으면 샘플을 만들지 않음 |
+| 시드 | 수동 실행 전용(`uv run python -m app.seed`). 사용자가 0명인 빈 DB에만 데모 업체·사용자·30일 사용량을 만든다. 백엔드 시작 때는 실행하지 않으므로 지우거나 바꾼 데이터가 되살아나지 않는다 (2026-12-10) |
 | DB 접속 정보 | `config.database_url()`: 환경변수 `DATABASE_URL` → 루트 `.env`의 `DATABASE_URL` → `POSTGRES_*`로 조합. `postgresql+psycopg://` 형식도 받음. DB가 안 떠 있으면 시작 때 안내 메시지와 함께 실패 |
 | AI | `config.yaml` `ai.mode: openai`(**기본 = Ollama**, `qwen3.5:4b`) / `fake`(모델 없이 확인용). `chat_model` 하나가 판단+답변 — 역할 분리 전 |
 | 임베딩 | `embedding.mode: openai`(기본 = Ollama `bge-m3`, 1024차원) / `hash`(모델 없이 확인용, 같은 1024차원). `batch_size`(32)개씩 나눠 요청. 차원이 `embedding.dim`과 다르면 등록 실패. 기존 문서 재색인: `cd backend && uv run python -m app.reindex` |

@@ -11,7 +11,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
-from . import config, db, seed
+from . import config, db
 from .routers import admin, auth, company, customer, public
 from .services import ai, audit, rag
 
@@ -28,8 +28,6 @@ for r in (auth.router, admin.router, company.router, customer.router, public.rou
 @app.on_event("startup")
 def startup() -> None:
     db.init()
-    if seed.ensure():
-        log.info("데모 데이터를 만들었습니다.")
     if n := rag.fail_interrupted():
         log.warning("처리 중에 중단된 지식 문서 %d건을 오류로 표시했습니다.", n)
     log.info("AI 모드: %s, 임베딩: %s", ai.mode(), config.get()["embedding"]["mode"])

@@ -7,7 +7,7 @@
 
 실행 (backend/ 에서):
   uv run python -m app.kb_import ../kb_company1_20261209-1500.zip
-  uv run python -m app.kb_import 파일.zip --company "온누리 가전서비스" --replace
+  uv run python -m app.kb_import 파일.zip --company "무심사" --replace
 """
 from __future__ import annotations
 
