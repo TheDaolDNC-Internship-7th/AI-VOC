@@ -2,6 +2,12 @@
 
 날짜 단위로 기록한다. (2026-12-08 오후부터 커밋 버전 번호를 쓰지 않음 — 이전 항목의 vX.XX는 당시 커밋 표기)
 
+## 2026-12-10 — 병합 정리: dev ← dev_kims 충돌 "Accept both" 수정
+- 비회원 상담(dev_kims)과 업체 종합 테스트(dev_lsh)가 각자 `agent.respond`에 "화면이 보낸 이전 대화" 처리를 넣어 충돌 → 양쪽 수락으로 `respond`·`_pending_from_history`·`Ctx.pending_question` 중복, 비회원 상담이 DB를 `None`으로 다시 읽어 문맥을 덮어쓰던 문제.
+- `respond` 하나로: history 없음 = 저장된 대화(DB), 있음 = 화면이 보낸 대화(비회원 None, 종합 테스트 0). `_pending_from_history`는 `_pending_from_trace`를 같이 쓰는 dev_kims 쪽을 남김. `public.py` 중복 import 정리.
+- 확인: pytest 25 통과, 고객·비회원·종합 테스트 세 경로 실제 호출.
+- 상세: `report/2026-12-10-merge-fix-kims.md`
+
 ## 2026-12-10 — 업체 '종합 테스트' 탭
 - 업체 관리 상단 탭 맨 오른쪽에 '종합 테스트' 추가 (`#/manage/company/test`).
 - 기본: 저장된 업체 설정·지식으로 실제 상담 에이전트와 고객처럼 대화. 사진 첨부 포함, 고객 화면과 같은 답변·근거 매뉴얼.

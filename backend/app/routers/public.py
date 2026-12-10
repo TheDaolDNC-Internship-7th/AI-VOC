@@ -2,22 +2,17 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 import uuid
 from collections import defaultdict, deque
 from pathlib import Path
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
-
-from .. import config, db
-from ..services import agent, audit
-import re
-
-from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from .. import db
-from ..services import ai, audit
+from .. import config, db
+from ..services import agent, ai, audit
 
 router = APIRouter(prefix="/api/public", tags=["public"])
 

@@ -68,7 +68,6 @@ class Ctx:
         self.image_relevant: bool | None = None
         self.results: dict[str, Any] = {}   # 도구 이름 → 마지막 결과 (원본)
         self.args: dict[str, dict] = {}
-        self.pending_question: str | None = None   # 직전 답변이 추가 정보를 물었으면 그 원 질문
 
 
 def _source_view(hit: dict) -> dict:
@@ -175,29 +174,11 @@ def _pending_rag_question(conv_id: int) -> str | None:
 
 
 def _pending_from_history(history: list[dict]) -> str | None:
-    """비회원 대화(화면이 보낸 이력): 마지막 답변의 trace 로 같은 판단을 한다."""
+    """화면이 보낸 이력(비회원 상담·업체 종합 테스트): 마지막 답변의 trace 로 _pending_rag_question 과 같은 판단을 한다."""
     for i in range(len(history) - 1, -1, -1):
         if history[i].get("role") == "assistant":
             before = [h for h in history[:i] if h.get("role") == "user"]
             return _pending_from_trace(history[i].get("trace") or [], lambda: before[-1]["content"] if before else None)
-    return None
-
-
-def _pending_from_history(history: list[dict]) -> str | None:
-    """_pending_rag_question 과 같은 판단을 DB 대신 넘겨받은 대화(오래된 순, role·content·trace)로 한다."""
-    for i in range(len(history) - 1, -1, -1):
-        if history[i].get("role") != "assistant":
-            continue
-        clarifications = [t for t in history[i].get("trace") or [] if t.get("tool") == "clarify"]
-        if not clarifications:
-            return None
-        args = clarifications[-1].get("args") or {}
-        if args.get("query"):
-            return str(args["query"])
-        if args.get("image_description"):
-            return f"첨부 이미지 분석: {args['image_description']}"
-        prev = next((m.get("content") for m in reversed(history[:i]) if m.get("role") == "user"), None)
-        return prev or None
     return None
 
 
@@ -389,12 +370,10 @@ def _llm_run(ctx: Ctx, history: list[dict]) -> str:
 
 def respond(company: dict, customer: dict, conv_id: int | None, text: str, image: Path | None,
             history: list[dict] | None = None) -> dict:
-    """conv_id 가 있으면 저장된 대화에서 이전 대화를 읽는다.
-    비회원 상담(conv_id=None)은 화면이 보낸 이전 대화 history([{role, content, trace?}], 이번 메시지 제외)를 쓴다."""
-def respond(company: dict, customer: dict, conv_id: int, text: str, image: Path | None,
-            history: list[dict] | None = None) -> dict:
-    """history 를 넘기면 DB 대화 대신 그것을 쓴다 (업체 '종합 테스트': 저장하지 않는 대화, conv_id 는 0).
-    history: 이번 메시지 이전의 대화, 오래된 순 [{role, content, trace}]."""
+    """이전 대화를 어디서 읽을지:
+    - history 없음: 저장된 대화(conv_id)에서 읽는다 (고객·업체 사용자 상담).
+    - history 있음: 화면이 보낸 이전 대화를 쓴다, 오래된 순 [{role, content, trace?}], 이번 메시지 제외.
+      비회원 상담(conv_id=None)과 업체 '종합 테스트'(conv_id=0)가 쓰며 DB에 저장하지 않는다."""
     ctx = Ctx(company, customer, conv_id, text, image)
     t0 = time.perf_counter()
     if ai.mode() == "fake":
@@ -404,11 +383,6 @@ def respond(company: dict, customer: dict, conv_id: int, text: str, image: Path 
                     tokens_in=audit.approx_tokens(text) + 300, tokens_out=audit.approx_tokens(content),
                     latency_ms=int((time.perf_counter() - t0) * 1000) + 3)
     else:
-        if conv_id is None:
-            ctx.pending_question = _pending_from_history(history or [])
-            llm_history = [{"role": h["role"], "content": h["content"]} for h in (history or [])[-8:] if h.get("content")]
-        else:
-            ctx.pending_question = _pending_rag_question(conv_id)
         if history is None:
             rows = db.all("""SELECT role, content FROM messages
                              WHERE conversation_id = ? AND content IS NOT NULL
