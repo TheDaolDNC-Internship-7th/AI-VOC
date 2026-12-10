@@ -17,15 +17,15 @@ export default function Portal({ hash, account }: { hash: string; account: Accou
   // 라우팅 AI 대화는 저장하지 않는다 (업체 상담으로 넘어가면 업체 대화가 저장됨). 사이드바를 오가도 유지되게 여기서 들고 있는다.
   const [routerMsgs, setRouterMsgs] = useState<RouterMsg[]>([])
   const toast = useToast()
-  const isCustomer = account.user?.role === 'customer'
+  const loggedIn = !!account.user  // 고객·업체 사용자·관리자 모두 상담하고 기록을 남긴다
 
   const toggle = () => setOpen((o) => { localStorage.setItem(SIDE_KEY, o ? 'closed' : 'open'); return !o })
 
   useEffect(() => { api.get<PublicCompany[]>('/api/public/companies').then(setCompanies).catch((e) => toast(e.message, true)) }, [toast])
   const loadConvs = useCallback(() => {
-    if (!isCustomer) { setConvs([]); return }
+    if (!loggedIn) { setConvs([]); return }
     api.get<ConvItem[]>('/api/customer/conversations').then(setConvs).catch(() => setConvs([]))
-  }, [isCustomer])
+  }, [loggedIn])
   useEffect(() => { loadConvs() }, [loadConvs, account.user?.id])
 
   const m = hash.match(/^\/chat\/(new\/)?(\d+)$/)

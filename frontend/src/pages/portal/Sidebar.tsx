@@ -31,7 +31,6 @@ export default function Sidebar(p: Props) {
   const [editId, setEditId] = useState<number | null>(null)
   const [editTitle, setEditTitle] = useState('')
   const toast = useToast()
-  const isCustomer = p.user?.role === 'customer'
 
   const term = q.trim().toLowerCase()
   const groups = useMemo(() => {
@@ -109,8 +108,7 @@ export default function Sidebar(p: Props) {
             <button className="btn sm" onClick={p.onLogin}>로그인</button>
           </div>
         )}
-        {p.user && !isCustomer && <div className="side-empty">고객 계정의 상담만 기록됩니다.</div>}
-        {isCustomer && groupByDate(convs).map(([label, list]) => (
+        {p.user && groupByDate(convs).map(([label, list]) => (
           <div key={label}>
             <div className="side-sub">{label}</div>
             {list.map((c) => {
@@ -135,7 +133,7 @@ export default function Sidebar(p: Props) {
             })}
           </div>
         ))}
-        {isCustomer && !convs.length && <div className="side-empty">{term ? '검색 결과가 없습니다.' : '아직 상담 기록이 없습니다.'}</div>}
+        {p.user && !convs.length && <div className="side-empty">{term ? '검색 결과가 없습니다.' : '아직 상담 기록이 없습니다.'}</div>}
       </div>
 
     </aside>

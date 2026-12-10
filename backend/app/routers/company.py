@@ -34,7 +34,9 @@ def get_me(u: dict = Depends(manager)):
     c["stats"] = {
         "docs": db.one("SELECT COUNT(*) n FROM knowledge_docs WHERE company_id=?", (c["id"],))["n"],
         "chunks": db.one("SELECT COUNT(*) n FROM knowledge_chunks WHERE company_id=?", (c["id"],))["n"],
-        "conversations": db.one("SELECT COUNT(*) n FROM conversations WHERE company_id=?", (c["id"],))["n"],
+        # 대화 수는 고객 상담만 센다 (업체 사용자·관리자가 해 본 내부 상담 제외)
+        "conversations": db.one("""SELECT COUNT(*) n FROM conversations v JOIN users u ON u.id = v.customer_id
+                                   WHERE v.company_id=? AND u.role='customer'""", (c["id"],))["n"],
         "bookings": db.one("SELECT COUNT(*) n FROM bookings WHERE company_id=? AND status='booked'", (c["id"],))["n"],
     }
     c["tool_catalog"] = [
@@ -250,6 +252,7 @@ def booking_status(bid: int, body: BookingStatusIn, u: dict = Depends(manager)):
 def conversations(u: dict = Depends(manager)):
     c = my_company(u)
     return db.all("""SELECT v.id, v.title, v.created_at, v.updated_at, u.name AS customer_name,
+                            u.role <> 'customer' AS internal,
                             (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = v.id) AS messages
                      FROM conversations v JOIN users u ON u.id = v.customer_id
                      WHERE v.company_id = ? ORDER BY v.updated_at DESC""", (c["id"],))

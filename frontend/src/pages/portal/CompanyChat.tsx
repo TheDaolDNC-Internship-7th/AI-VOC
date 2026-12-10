@@ -36,9 +36,9 @@ export default function CompanyChat({ companyId, convId, companies, account, onS
 
   useEffect(() => {
     if (!convId) return
-    if (user?.role !== 'customer') { setMissing(true); return }
+    if (!user) { setMissing(true); return }
     api.get<Conv>(`/api/customer/conversations/${convId}`).then(setConv).catch(() => setMissing(true))
-  }, [convId, user?.role])
+  }, [convId, user?.id])
 
   const pub = companies.find((c) => c.id === (conv?.company.id ?? companyId))
   const name = conv?.company.name ?? pub?.name ?? ''
@@ -54,7 +54,6 @@ export default function CompanyChat({ companyId, convId, companies, account, onS
     const t = (override ?? text).trim()
     if (busy || (!t && !image)) return
     if (!user) { toast('상담을 시작하려면 로그인하세요. 입력한 내용은 그대로 남아 있어요.'); account.onLogin(); return }
-    if (user.role !== 'customer') { toast('상담은 고객 계정으로 로그인해야 할 수 있습니다.', true); return }
     const fd = new FormData()
     fd.append('text', t)
     if (image) fd.append('image', image)
@@ -74,7 +73,7 @@ export default function CompanyChat({ companyId, convId, companies, account, onS
     return (
       <div className="conv"><div className="state-card">
         <Icon name="info" size={28} /><b>상담 내역을 볼 수 없어요</b>
-        <span className="muted">고객 계정으로 로그인했는지 확인하세요.</span>
+        <span className="muted">로그인했는지, 내 상담이 맞는지 확인하세요.</span>
         <button className="btn" onClick={() => go('/')}><Icon name="home" size={15} />대문으로</button>
       </div></div>
     )
@@ -89,6 +88,9 @@ export default function CompanyChat({ companyId, convId, companies, account, onS
       <div className="conv-body" ref={bodyRef}>
         {!user && (
           <div className="inline-note">메시지를 보내려면 로그인이 필요합니다.</div>
+        )}
+        {user && user.role !== 'customer' && (
+          <div className="inline-note">내부 상담입니다. 업체 상담 현황에 '내부'로 표시되고 대화 수 통계에서는 빠집니다.</div>
         )}
         <MessageList messages={messages} companyName={name} />
         {busy && <div className="msg"><div className="bubble typing-dots" aria-label="답변 준비 중"><i /><i /><i /></div></div>}
