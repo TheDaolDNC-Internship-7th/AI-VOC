@@ -20,6 +20,8 @@ export default function App() {
 
   const toast = useToast()
 
+  useEffect(() => { clearChatSession() }, [])
+
   // 로그인·로그아웃하면 화면을 처음 상태로 되돌린다: 이 탭의 상담 상태(비회원 대화·라우팅 대화·넘길 문의)를 비우고,
   // 대문 첫 화면으로 간다. 대문은 사용자별 key 로 다시 그려져 사이드바 기록·입력 내용도 새로 시작한다.
   const resetScreen = () => { clearChatSession(); go('/') }
