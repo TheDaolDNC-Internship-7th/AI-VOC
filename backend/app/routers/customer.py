@@ -13,7 +13,7 @@ from pydantic import BaseModel
 
 from .. import config, db
 from ..deps import role
-from ..services import agent, audit
+from ..services import agent, ai, audit
 
 router = APIRouter(prefix="/api/customer", tags=["customer"])
 customer = role("customer", "company", "admin")  # 상담하는 사람 (이름은 예전 그대로)
@@ -128,13 +128,20 @@ async def send(cid: int, text: str = Form(""), image: UploadFile | None = File(d
     if not text and not img_path:
         raise HTTPException(400, "메시지를 입력하세요.")
     now = db.now()
-    db.insert("messages", {"conversation_id": cid, "role": "user", "content": text, "image_path": img_rel,
-                           "created_at": now})
+    user_mid = db.insert("messages", {"conversation_id": cid, "role": "user", "content": text, "image_path": img_rel,
+                                      "created_at": now})
     if v["title"] == "새 상담" and text:
         db.update("conversations", cid, {"title": text[:30]})
     t0 = time.perf_counter()
     try:
         r = await run_in_threadpool(agent.respond, company, u, cid, text, img_path, progress_id=request_id)  # 다른 요청(준비 단계 조회 등)이 막히지 않게 스레드에서 실행
+    except ai.AIError as e:
+        # 답변 없이 질문만 남으면 다음 질문의 문맥에 섞이므로, 보내기 전 상태로 되돌린다 (화면은 입력창에 다시 채움)
+        db.run("DELETE FROM messages WHERE id = ?", (user_mid,))
+        db.update("conversations", cid, {"title": v["title"]})
+        if img_path:
+            img_path.unlink(missing_ok=True)
+        raise HTTPException(503, "상담 모델 호출에 실패했습니다. 모델 서버와 설정을 확인해 주세요.") from e
     except Exception as e:  # noqa: BLE001
         audit.log("chat.message", user=u, target=f"company:{company['id']}", result="fail", detail=str(e))
         r = {"content": "일시적인 오류로 답변하지 못했습니다. 잠시 후 다시 시도해 주세요.", "trace": [], "sources": [],

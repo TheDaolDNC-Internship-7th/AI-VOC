@@ -418,6 +418,8 @@ def _respond(company: dict, customer: dict, conv_id: int | None, text: str, imag
             content = _llm_run(ctx, llm_history)
         except ai.AIError as e:
             audit.log("agent.llm", user=customer, target=f"company:{company['id']}", result="fail", detail=str(e))
+            if config.get()["model_profile"] == "runpod":
+                raise
             ctx.trace.append({"tool": "fallback", "label": "LLM 오류 → 규칙 기반 대체", "args": {}, "ok": False,
                               "ms": 0, "summary": str(e)[:200]})
             _fake_plan(ctx)

@@ -53,6 +53,7 @@ export default function TestChat() {
       setMsgs((l) => [...l, { id: seq.current++, role: 'assistant', ...r, created_at: nowTs() }])
     } catch (e) {
       toast((e as Error).message, true)
+      setMsgs((l) => l.slice(0, -1)); setText(t)   // 고객 화면처럼 보낸 말을 입력창으로 되돌린다
     } finally { setBusy(false); prog.stop() }
   }
 

@@ -297,6 +297,8 @@ async def test_chat(text: str = Form(""), history: str = Form("[]"), image: Uplo
     try:
         r = await run_in_threadpool(agent.respond, company, u, 0, text, img_path, history=past,
                                     progress_id=request_id)  # 다른 요청(준비 단계 조회 등)이 막히지 않게 스레드에서 실행
+    except ai.AIError as e:
+        raise HTTPException(503, "상담 모델 호출에 실패했습니다. 모델 서버와 설정을 확인해 주세요.") from e
     except Exception as e:  # noqa: BLE001
         audit.log("chat.test", user=u, target=f"company:{company['id']}", result="fail", detail=str(e))
         r = {"content": "일시적인 오류로 답변하지 못했습니다.", "trace": [], "sources": [],

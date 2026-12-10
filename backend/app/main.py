@@ -30,7 +30,8 @@ def startup() -> None:
     db.init()
     if n := rag.fail_interrupted():
         log.warning("처리 중에 중단된 지식 문서 %d건을 오류로 표시했습니다.", n)
-    log.info("AI 모드: %s, 임베딩: %s", ai.mode(), config.get()["embedding"]["mode"])
+    log.info("모델 프로필: %s, 채팅 모델: %s, AI 모드: %s, 임베딩: %s",
+             config.get()["model_profile"], ai.cfg()["chat_model"], ai.mode(), config.get()["embedding"]["mode"])
 
 
 @app.on_event("shutdown")
@@ -49,7 +50,7 @@ async def unhandled(request: Request, exc: Exception):
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "ai_mode": ai.mode(), "embedding": config.get()["embedding"]["mode"]}
+    return {"ok": True, "model_profile": config.get()["model_profile"], "ai_mode": ai.mode(), "embedding": config.get()["embedding"]["mode"]}
 
 
 @app.get("/api/files/{path:path}")

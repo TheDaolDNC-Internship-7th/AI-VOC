@@ -1,4 +1,4 @@
-"""config.yaml 로드. 환경변수 VOC_AI_MODE / VOC_EMBED_MODE 가 있으면 우선."""
+"""config.yaml과 개인 .env의 모델 프로필을 로드한다."""
 from __future__ import annotations
 
 import os
@@ -19,6 +19,28 @@ def resolve(p: str) -> Path:
 def get() -> dict:
     with open(BASE_DIR / "config.yaml", encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
+    env = _dotenv()
+
+    def setting(key: str, default: str = "") -> str:
+        return os.environ.get(key, env.get(key, default)).strip()
+
+    profile = setting("VOC_MODEL_PROFILE", "local")
+    cfg["model_profile"] = profile
+    if profile == "runpod":
+        required = ("RUNPOD_BASE_URL", "RUNPOD_API_KEY", "RUNPOD_CHAT_MODEL")
+        missing = [key for key in required if not setting(key)]
+        if missing:
+            raise ValueError("RunPod 설정 누락: " + ", ".join(missing))
+        cfg["ai"].update(
+            mode="openai", base_url=setting("RUNPOD_BASE_URL"), api_key=setting("RUNPOD_API_KEY"),
+            chat_model=setting("RUNPOD_CHAT_MODEL"),
+            vision_model=setting("RUNPOD_VISION_MODEL") or setting("RUNPOD_CHAT_MODEL"),
+            extra_body={},
+        )
+        cfg["embedding"]["mode"] = "openai"
+        return cfg
+    if profile != "local":
+        raise ValueError("VOC_MODEL_PROFILE은 local 또는 runpod여야 합니다.")
     if os.getenv("VOC_AI_MODE"):
         cfg["ai"]["mode"] = os.environ["VOC_AI_MODE"]
     if os.getenv("VOC_EMBED_MODE"):
