@@ -88,7 +88,7 @@ ollama list                                            # qwen3.5:4b, bge-m3 가 
 명령은 macOS(zsh)와 Windows(PowerShell)에서 같습니다. 터미널 두 개를 씁니다.
 
 ```bash
-# 터미널 1 — 백엔드 (첫 실행 때 데모 업체·사용자·매뉴얼 자동 생성)
+# 터미널 1 — 백엔드
 cd backend
 uv run python -m app
 
@@ -102,7 +102,7 @@ npm run dev
 | 역할 | 데모 계정 | 해볼 것 |
 |---|---|---|
 | 고객 | 김민준 외 | 대문에 "에어컨이 고장났어요" → 업체 연결 → "세탁기에 OE 가 떠요", 사진 첨부. 왼쪽 사이드바에서 업체 직접 선택·대화 기록 |
-| 업체 | 정하늘 (온누리 가전서비스) 외 | 계정 메뉴 → 업체 설정: 사용 도구·인사 메시지 바꾸기, 지식 등록·검색 테스트, API 등록(시안), 종합 테스트(개발자 모드로 판단 이력 보기) |
+| 업체 | 정하늘 (경동 나비엥) 외 | 계정 메뉴 → 업체 설정: 사용 도구·인사 메시지 바꾸기, 지식 등록·검색 테스트, API 등록(시안), 종합 테스트(개발자 모드로 판단 이력 보기) |
 | 시스템 관리자 | 시스템관리자 | 계정 메뉴 → 시스템 관리: 사용 모델 현황 그래프, 오류·감사 로그, CRM에서 '그린펫 동물병원' 승인 |
 
 - 대문 라우팅 AI는 지금 **화면 시안용 키워드 판단**입니다(LLM 미사용). 업체 설정의 외부 API·웹 검색·선택지 제공 도구와 API 등록은 화면만 있습니다.
@@ -146,7 +146,8 @@ CPU에서 qwen3.5:4b는 답변 하나에 15~40초쯤 걸립니다. 임베딩 모
 | **데이터 전부 지우고 처음부터** | `docker compose down -v` 후 `docker compose up -d` |
 
 - 5432 포트를 이미 쓰고 있으면(예: PC에 PostgreSQL을 따로 설치한 경우) `.env`의 `POSTGRES_PORT`를 바꿉니다. 백엔드도 이 값을 읽습니다.
-- 앱 시작 시 PostgreSQL에 ERD 테이블이 자동 생성되고, 빈 DB에는 데모 업체·사용자 데이터가 자동 등록됩니다.
+- 앱 시작 시 PostgreSQL에 ERD 테이블이 자동 생성됩니다. 데이터는 저장한 그대로 유지되며, 시작할 때 데모 데이터로 되돌리지 않습니다.
+- 새로 만든 빈 DB에 데모 업체·사용자를 넣으려면 `cd backend` 후 `uv run python -m app.seed`를 한 번 실행합니다. 사용자가 한 명이라도 있으면 아무것도 하지 않습니다.
 - 기존 DB 볼륨에도 백엔드가 시작될 때 스키마를 적용합니다. Docker 초기화 SQL은 새 볼륨 생성 때 실행됩니다.
 - 지식 벡터는 Ollama `bge-m3` 임베딩(1024차원)으로 만들고 pgvector 코사인 검색을 사용합니다. 기존 지식 청크를 새 설정으로 다시 만들려면 `cd backend && uv run python -m app.reindex`를 실행합니다.
 
@@ -169,7 +170,7 @@ CPU에서 qwen3.5:4b는 답변 하나에 15~40초쯤 걸립니다. 임베딩 모
 ```bash
 cd backend
 # 보내는 쪽: backend/data/exports/kb_company1_날짜.zip 생성
-uv run python -m app.kb_export --company "온누리 가전서비스"
+uv run python -m app.kb_export --company "무심사"
 # 받는 쪽: 같은 이름의 업체로 추가 (같은 제목 문서는 건너뜀, 바꾸려면 --replace)
 uv run python -m app.kb_import kb_company1_20261209-1500.zip
 ```

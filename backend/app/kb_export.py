@@ -4,8 +4,8 @@ PC 사양이 낮아 PDF 등록(OCR·그림 설명·임베딩)이 오래 걸리�
 빠른 PC에서 등록한 결과를 그대로 넘기기 위한 도구. 대화·예약·계정·로그는 넣지 않는다.
 
 실행 (backend/ 에서):
-  uv run python -m app.kb_export --company "온누리 가전서비스"
-  uv run python -m app.kb_export --company 1 --out ../onnuri.zip
+  uv run python -m app.kb_export --company "무심사"
+  uv run python -m app.kb_export --company 5 --out ../musimsa.zip
 가져오기는 app.kb_import 참고.
 """
 from __future__ import annotations
