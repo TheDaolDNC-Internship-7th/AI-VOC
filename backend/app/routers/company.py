@@ -210,6 +210,23 @@ def doc_chunks(doc_id: int, u: dict = Depends(manager)):
     return [{**r, "meta": db.jload(r["meta"], {})} for r in rows]
 
 
+@router.post("/knowledge/{doc_id}/reindex")
+def reindex_doc(doc_id: int, background: BackgroundTasks, u: dict = Depends(manager)):
+    """등록 실패(예: 임베딩 서버 일시 오류)한 문서를 올린 파일 그대로 다시 처리한다.
+
+    비전 모델 결과가 저장돼 있으면 그것을 다시 쓰므로 Qwen 을 다시 부르지 않고 청크·임베딩만 새로 만든다.
+    """
+    d = _my_doc(doc_id, u)
+    if d["status"] == "processing":
+        raise HTTPException(409, "이미 처리 중인 문서입니다.")
+    if not d["stored_path"] or not (config.upload_dir() / d["stored_path"]).is_file():
+        raise HTTPException(400, "원본 파일이 없어 다시 색인할 수 없습니다. 삭제 후 다시 올리세요.")
+    db.update("knowledge_docs", doc_id, {"status": "processing", "error": None, "progress": None})
+    audit.log("knowledge.reindex", user=u, target=f"doc:{doc_id}")
+    background.add_task(_ingest_job, doc_id, u, False, time.perf_counter())
+    return db.one("SELECT * FROM knowledge_docs WHERE id = ?", (doc_id,))
+
+
 class ReviewDecision(BaseModel):
     page: int
     word: str
@@ -218,6 +235,17 @@ class ReviewDecision(BaseModel):
 
 class ReviewIn(BaseModel):
     decisions: list[ReviewDecision]
+
+
+class DraftItem(BaseModel):
+    page: int
+    word: str
+    fix: str = ""
+    seen: bool = False     # 이 단어가 있는 쪽을 열어 봤는지 (이어서 할 때 안 본 쪽부터)
+
+
+class DraftIn(BaseModel):
+    items: list[DraftItem]
 
 
 def _my_doc(doc_id: int, u: dict) -> dict:
@@ -229,8 +257,26 @@ def _my_doc(doc_id: int, u: dict) -> dict:
 
 @router.get("/knowledge/{doc_id}/review")
 def review_items(doc_id: int, u: dict = Depends(manager)):
-    """스캔 쪽에서 비전 모델 결과와 OCR이 다른 단어 (사람이 원본 쪽 이미지와 비교해 확인)."""
-    return vlm.review_list(_my_doc(doc_id, u))
+    """스캔 쪽에서 비전 모델 결과와 OCR이 다른 단어 (사람이 원본 쪽 이미지와 비교해 확인).
+    중간 저장한 값(draft)·본 쪽(seen)도 함께 돌려준다."""
+    d = _my_doc(doc_id, u)
+    items = vlm.review_list(d)
+    if len(items) != d["review_count"]:    # 표 머리글 단어를 빼는 규칙이 생기기 전 결과는 건수가 다를 수 있다
+        db.update("knowledge_docs", doc_id, {"review_count": len(items)})
+    return items
+
+
+@router.put("/knowledge/{doc_id}/review/draft")
+def review_draft(doc_id: int, body: DraftIn, u: dict = Depends(manager)):
+    """검토 중간 저장 — 고쳐 쓴 값과 본 쪽만 기록하고 다시 색인하지 않는다. 다음에 열면 이어서 한다."""
+    d = _my_doc(doc_id, u)
+    if d["status"] == "processing":
+        raise HTTPException(409, "처리 중인 문서입니다. 끝난 뒤 다시 시도하세요.")
+    try:
+        n = vlm.save_draft(d, [x.model_dump() for x in body.items])
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"saved": n}
 
 
 def _review_job(doc_id: int, u: dict, fixed: int, t0: float) -> None:

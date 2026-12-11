@@ -5,7 +5,7 @@ import { ymd } from '../../lib/format'
 
 interface Doc { id: number; title: string; kind: 'text' | 'pdf' | 'image'; filename: string | null; file_url: string | null; image_caption: string | null; tags: string | null; status: string; chunk_count: number; error: string | null; created_at: string; progress: string | null; review_count: number }
 interface Chunk { id: number; seq: number; chunk_type: 'text' | 'table' | 'image'; text: string; meta: { type?: string; page?: number; section?: string; image?: string; caption?: string; note?: string; tags?: string } }
-interface ReviewItem { page: number; image: string | null; word: string; ocr: string; context: string }
+interface ReviewItem { page: number; image: string | null; word: string; ocr: string; context: string; draft: string; seen: boolean }
 interface Hit { doc_title: string; score: number; vector: number; keyword: number; text: string; meta: Chunk['meta'] }
 
 const KIND: Record<string, [string, string]> = { text: ['텍스트', 'blue'], pdf: ['PDF/HWP', ''], image: ['이미지', 'warn'] }
@@ -40,6 +40,10 @@ export default function Knowledge() {
     if (!confirm(`'${d.title}' 을(를) 삭제할까요? 검색 데이터도 함께 지워집니다.`)) return
     await api.del(`/api/company/knowledge/${d.id}`); toast('삭제했습니다.'); load()
   }
+  // 등록 실패(임베딩 서버 일시 오류 등) 문서를 올린 파일 그대로 다시 처리. 비전 모델 결과가 있으면 재사용한다.
+  const reindex = async (d: Doc) => {
+    await api.post(`/api/company/knowledge/${d.id}/reindex`); toast(`'${d.title}' 을(를) 다시 색인합니다.`); load()
+  }
 
   return (
     <>
@@ -68,6 +72,7 @@ export default function Knowledge() {
                   <td><div className="row" style={{ justifyContent: 'center' }}>
                     <button className="btn sm" disabled={d.status === 'processing'} onClick={() => setViewing(d)}>청크 보기</button>
                     {d.review_count > 0 && d.status === 'ready' && <button className="btn sm" title="스캔 쪽에서 모델 결과와 OCR이 다른 단어" onClick={() => setReviewing(d)}>검토 {d.review_count}건</button>}
+                    {d.status === 'error' && <button className="btn sm" title="올린 파일 그대로 다시 처리합니다 (비전 모델 결과가 있으면 재사용)" onClick={() => reindex(d)}>다시 색인</button>}
                     {d.kind === 'image' && <button className="btn sm" onClick={() => setEditing(d)}>설명 수정</button>}
                     <button className="btn sm danger" onClick={() => remove(d)}>삭제</button>
                   </div></td>
@@ -213,32 +218,67 @@ function ChunksModal({ doc, onClose }: { doc: Doc; onClose: () => void }) {
 function ReviewModal({ doc, onClose, onSaved }: { doc: Doc; onClose: () => void; onSaved: () => void }) {
   const [items, setItems] = useState<ReviewItem[] | null>(null)
   const [fix, setFix] = useState<Record<string, string>>({})     // key = 쪽:단어, 값이 비어 있으면 '맞음'
+  const [seen, setSeen] = useState<Set<number>>(new Set())        // 열어 본 쪽 — 반영은 이 쪽들만
   const [page, setPage] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
+  const dirty = useRef(false)                                      // 중간 저장 뒤 바뀐 게 있는지
   const toast = useToast()
+  const key = (r: { page: number; word: string }) => `${r.page}:${r.word}`
   useEffect(() => {
-    api.get<ReviewItem[]>(`/api/company/knowledge/${doc.id}/review`).then((rows) => { setItems(rows); setPage(rows[0]?.page ?? null) })
+    api.get<ReviewItem[]>(`/api/company/knowledge/${doc.id}/review`).then((rows) => {
+      // 중간 저장한 값·본 쪽을 채우고, 아직 안 본 첫 쪽부터 연다
+      setItems(rows)
+      setFix(Object.fromEntries(rows.filter((r) => r.draft).map((r) => [key(r), r.draft])))
+      const all = [...new Set(rows.map((r) => r.page))]
+      const done = new Set(all.filter((p) => rows.filter((r) => r.page === p).every((r) => r.seen)))
+      setSeen(done)
+      setPage(all.find((p) => !done.has(p)) ?? all[0] ?? null)
+    })
   }, [doc.id])
-  const key = (r: ReviewItem) => `${r.page}:${r.word}`
+  useEffect(() => {      // 쪽을 열면 '본 쪽'으로 표시
+    if (page == null || seen.has(page)) return
+    setSeen((cur) => new Set(cur).add(page)); dirty.current = true
+  }, [page])
   const pages = [...new Set((items ?? []).map((r) => r.page))]
   const shown = (items ?? []).filter((r) => r.page === page)
   const image = shown.find((r) => r.image)?.image
+  const pending = pages.filter((p) => !seen.has(p)).length
+  const saveDraft = async () => {
+    const body = { items: (items ?? []).map((r) => ({ page: r.page, word: r.word, fix: (fix[key(r)] ?? '').trim(), seen: seen.has(r.page) })) }
+    await api.put(`/api/company/knowledge/${doc.id}/review/draft`, body)
+    dirty.current = false
+  }
+  const pause = async () => {
+    setBusy(true)
+    try { await saveDraft(); toast('중간 저장했습니다. 다음에 열면 이어서 검토합니다.') }
+    catch (e) { toast((e as Error).message, true) } finally { setBusy(false) }
+  }
+  // 닫을 때(바깥 클릭·ESC 포함) 바뀐 게 있으면 자동으로 중간 저장
+  const close = async () => {
+    if (dirty.current && items?.length) {
+      try { await saveDraft(); toast('검토 내용을 중간 저장했습니다.') } catch (e) { toast((e as Error).message, true) }
+    }
+    onClose()
+  }
   const save = async () => {
+    if (pending && !confirm(`아직 안 본 쪽이 ${pending}개 있습니다. 본 쪽만 반영하고 나머지는 다음에 이어서 할까요?`)) return
     setBusy(true)
     try {
-      const decisions = (items ?? []).map((r) => ({ page: r.page, word: r.word, fix: (fix[key(r)] ?? '').trim() }))
-      const res = await api.post<{ reindexing: boolean }>(`/api/company/knowledge/${doc.id}/review`, { decisions })
-      toast(res.reindexing ? '고친 단어를 반영해 다시 색인하고 있습니다.' : '검토를 마쳤습니다.')
+      await saveDraft()     // 안 본 쪽의 입력값도 남겨 둔다
+      const decisions = (items ?? []).filter((r) => seen.has(r.page))
+        .map((r) => ({ page: r.page, word: r.word, fix: (fix[key(r)] ?? '').trim() }))
+      const res = await api.post<{ reindexing: boolean; review_count: number }>(`/api/company/knowledge/${doc.id}/review`, { decisions })
+      toast(res.reindexing ? '고친 단어를 반영해 다시 색인하고 있습니다.' : res.review_count ? `반영했습니다. 남은 검토 ${res.review_count}건` : '검토를 마쳤습니다.')
       onSaved()
     } catch (e) { toast((e as Error).message, true) } finally { setBusy(false) }
   }
   return (
-    <Modal title={`검토 — ${doc.title}`} onClose={onClose} width={1000}>
-      <p className="small muted" style={{ marginTop: 0 }}>스캔된 쪽에서 비전 모델이 옮긴 단어 중 글자 인식(OCR) 결과에 없는 단어입니다. 원본 쪽 이미지와 비교해 틀린 단어만 고쳐 쓰세요. 비워 두면 '맞음'으로 처리합니다. 표시된 단어의 절반 가까이는 OCR 쪽 오류라 그대로 두면 됩니다.</p>
+    <Modal title={`검토 — ${doc.title}`} onClose={close} width={1000}>
+      <p className="small muted" style={{ marginTop: 0 }}>스캔된 쪽에서 비전 모델이 옮긴 단어 중 글자 인식(OCR) 결과에 없는 단어입니다. 원본 쪽 이미지와 비교해 틀린 단어만 고쳐 쓰세요. 비워 두면 '맞음'으로 처리합니다. 표시된 단어의 절반 가까이는 OCR 쪽 오류라 그대로 두면 됩니다. 중간에 닫아도 입력한 내용은 저장되어 다음에 이어서 할 수 있습니다.</p>
       {!items ? <div className="empty">불러오는 중…</div> : !items.length ? <div className="empty">검토할 단어가 없습니다.</div> : <>
         <div className="row" style={{ flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
           {pages.map((p) => <button key={p} className={`btn sm${p === page ? ' primary' : ''}`} onClick={() => setPage(p)}>
-            {p}쪽 ({items.filter((r) => r.page === p).length})</button>)}
+            {seen.has(p) && p !== page ? '✓ ' : ''}{p}쪽 ({items.filter((r) => r.page === p).length})</button>)}
         </div>
         <div className="row" style={{ alignItems: 'flex-start', gap: 16 }}>
           {image && <a href={`/api/files/${image}`} target="_blank" rel="noreferrer" style={{ flex: '0 0 46%' }}>
@@ -250,15 +290,16 @@ function ReviewModal({ doc, onClose, onSaved }: { doc: Doc; onClose: () => void;
                 {r.context && <div className="small muted" style={{ marginBottom: 6 }}>{r.context}</div>}
                 <div className="row">
                   <input className="input" style={{ flex: 1 }} placeholder="맞으면 비워 두세요 · 틀리면 원본대로 고쳐 쓰기" value={fix[key(r)] ?? ''}
-                    onChange={(e) => setFix((cur) => ({ ...cur, [key(r)]: e.target.value }))} />
-                  {r.ocr && <button className="btn sm" onClick={() => setFix((cur) => ({ ...cur, [key(r)]: r.ocr }))}>OCR 값 쓰기</button>}
+                    onChange={(e) => { dirty.current = true; setFix((cur) => ({ ...cur, [key(r)]: e.target.value })) }} />
+                  {r.ocr && <button className="btn sm" onClick={() => { dirty.current = true; setFix((cur) => ({ ...cur, [key(r)]: r.ocr })) }}>OCR 값 쓰기</button>}
                 </div>
               </div>
             ))}
           </div>
         </div>
-        <div className="row mt-16"><span className="small muted">고친 단어 {Object.values(fix).filter((v) => v.trim()).length}개 · 전체 {items.length}개</span><span className="spacer" />
-          <button className="btn primary" disabled={busy} onClick={save}>{busy ? '저장 중…' : '검토 완료 (고친 단어 반영·재색인)'}</button></div>
+        <div className="row mt-16"><span className="small muted">본 쪽 {pages.length - pending}/{pages.length} · 고친 단어 {Object.values(fix).filter((v) => v.trim()).length}개 · 전체 {items.length}개</span><span className="spacer" />
+          <button className="btn" disabled={busy} onClick={pause}>중간 저장</button>
+          <button className="btn primary" disabled={busy} onClick={save}>{busy ? '저장 중…' : pending ? `본 쪽만 반영 (${pages.length - pending}쪽)` : '검토 완료 (고친 단어 반영·재색인)'}</button></div>
       </>}
     </Modal>
   )

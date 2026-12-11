@@ -72,3 +72,31 @@ def test_figure_blocks_get_page_image(monkeypatch):
     assert items[0].meta["image"] == "kb/1/extracted/9_page2.png"   # 그림이 있는 쪽의 이미지
     no_fig = vlm.build_items([{"page": 1, "md": "# 안전\n본문", "image": "x.png"}], {"title": "설명서"})
     assert "image" not in no_fig[0].meta
+
+
+def test_suspects_skip_table_header_and_show_plain_context():
+    md = ("| 항목 | 내용 |\n|---|---|\n| 보증 기간 | 1년 |\n"
+          "| - 제품 고장이 아닌 사용방법 설명 및 이해하지 않고 간단한 조정 시<br>- 낙하 등 외부 충격에 의한 고장 |")
+    found = {s["word"]: s for s in vlm.suspects(md, "보증 기간 1년 제품 고장이 아닌 사용방법 설명 및 않고 간단한 조정 시 낙하 등 외부 의한 고장")}
+    assert "항목" not in found and "내용" not in found       # Qwen이 붙인 표 머리글
+    assert set(found) == {"이해하지", "충격에"}
+    ctx = found["충격에"]["context"]
+    assert "충격에" in ctx and "|" not in ctx and "<br>" not in ctx   # 긴 표 줄에서도 단어 주변을 보여 준다
+
+
+def test_review_list_hides_old_header_suspects_and_returns_draft(tmp_path, monkeypatch):
+    monkeypatch.setattr(vlm, "result_path", lambda doc: tmp_path / "r.json")
+    vlm.save_result({}, {"pages": [{"page": 23, "md": "| 항목 | 내용 |\n|---|---|\n| 보증 | 전여금액에 환불 |", "suspects": [
+        {"word": "항목", "ocr": "", "context": "| 항목 | 내용 |", "status": "pending"},     # 규칙이 생기기 전 결과
+        {"word": "전여금액에", "ocr": "잔여금액에", "context": "", "status": "pending"}]}]})
+    assert [r["word"] for r in vlm.review_list({})] == ["전여금액에"]
+    assert vlm.pending_reviews(vlm.load_result({})) == 1
+
+    assert vlm.save_draft({}, [{"page": 23, "word": "전여금액에", "fix": "잔여금액에", "seen": True}]) == 1
+    item = vlm.review_list({})[0]
+    assert item["draft"] == "잔여금액에" and item["seen"] is True
+    assert "전여금액에" in vlm.load_result({})["pages"][0]["md"]          # 중간 저장은 본문을 바꾸지 않는다
+
+    vlm.apply_review({}, [{"page": 23, "word": "전여금액에", "fix": "잔여금액에"}])
+    s = vlm.load_result({})["pages"][0]["suspects"][1]
+    assert s["status"] == "fixed" and "draft" not in s and "seen" not in s
