@@ -176,14 +176,18 @@ DB·백엔드·프런트는 그대로 각자 PC에서 실행하고, 모델만 �
 - 등록은 백그라운드에서 진행되며, 목록의 상태가 `처리 중`(RunPod 모드는 `12/53쪽`처럼 진행 표시) → `검색 가능`/오류로 바뀝니다.
 - **PC가 느리면** `config.yaml`의 `pdf_images.caption: false`로 PDF 그림 설명(비전 모델 호출)을 끄세요. 그림이 많은 PDF에서 가장 오래 걸리는 단계입니다. 그림 청크는 "PDF 안의 이미지"로만 등록되고, '청크 보기'에서 메모를 달 수 있습니다.
 
-### 등록한 지식 주고받기 (느린 PC용)
-빠른 PC에서 등록한 매뉴얼을 OCR·그림 설명·임베딩 없이 그대로 넘겨받습니다. **업체 하나의 지식 문서·청크·파일만** 옮기고, 대화·예약·계정·로그는 건드리지 않습니다.
+### 등록한 업체·지식 주고받기 (팀원에게 그대로 복사)
+한 사람이 등록한 업체와 매뉴얼을 OCR·비전 모델·임베딩 없이 그대로 넘겨받습니다. **업체 설정·업체 담당자 계정·지식 문서·청크·파일(쪽 이미지·검토 목록 포함)**을 옮기고, 대화·예약·고객 계정·로그는 건드리지 않습니다.
 ```bash
 cd backend
-# 보내는 쪽: backend/data/exports/kb_company1_날짜.zip 생성
+# 보내는 쪽: 모든 업체 → backend/data/exports/kb_all_날짜.zip
+uv run python -m app.kb_export --all
+# 업체 하나만: backend/data/exports/kb_company1_날짜.zip
 uv run python -m app.kb_export --company "무심사"
-# 받는 쪽: 같은 이름의 업체로 추가 (같은 제목 문서는 건너뜀, 바꾸려면 --replace)
-uv run python -m app.kb_import kb_company1_20261209-1500.zip
+# 받는 쪽: 없는 업체는 설정 그대로 새로 만들고, 있는 업체에는 없는 문서만 추가 (같은 제목 문서는 건너뜀)
+uv run python -m app.kb_import kb_all_20261211-1500.zip
+# 보내는 쪽과 똑같이 맞추기: 같은 제목 문서를 바꿔 넣고, 이미 있는 업체의 설정(인사 메시지·말투·도구 등)도 덮어씀
+uv run python -m app.kb_import kb_all_20261211-1500.zip --replace
 ```
 - 양쪽 `config.yaml`의 `embedding`(mode·model·dim)이 같아야 합니다. 다르면 가져오지 않습니다.
 - 업체는 이름으로 찾습니다. 다른 업체로 넣으려면 `--company`. 받는 쪽 백엔드가 켜져 있어도 됩니다.
