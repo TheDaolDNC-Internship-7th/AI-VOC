@@ -22,17 +22,20 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .. import config, db
-from . import ai, audit, progress, rag
+from . import ai, as_intake, audit, progress, rag
 
 # 업체 설정 키 → 실제 도구 이름
 TOOL_GROUPS = {
     "search_manual": ["search_manual"],
     "analyze_image": ["analyze_image"],
+    "external_api": [],   # LLM 도구 아님: AS 접수 대행(경로 A) 사용 여부 스위치 (services/as_intake)
 }
 TOOL_LABELS = {
     "search_manual": "매뉴얼 검색(RAG)",
     "analyze_image": "이미지 인식",
     "llm_direct": "일반 대화(도구 없이 응답)",
+    "as_guide": "AS 안내",
+    "contact_check": "연락처 검증",
 }
 TOOL_SCHEMAS = {
     "search_manual": {"type": "function", "function": {
@@ -71,6 +74,10 @@ class Ctx:
         self.image_relevant: bool | None = None
         self.results: dict[str, Any] = {}   # 도구 이름 → 마지막 결과 (원본)
         self.args: dict[str, dict] = {}
+        # AS 안내 (services/as_intake): 의도가 보일 때만 업체 안내 문구·접수 API 를 쓴다
+        self.as_intent = self.as_direct = False
+        self.as_guide = ""
+        self.as_api: dict | None = None
 
 
 def _source_view(hit: dict) -> dict:
@@ -226,6 +233,8 @@ def _pending_from_history(history: list[dict]) -> str | None:
 
 
 def _weak_or_ambiguous_search(ctx: Ctx, query: str) -> bool:
+    if ctx.as_direct and (ctx.as_guide or ctx.as_api):
+        return False    # 수리·접수를 직접 요청: 되묻지 않고 AS 안내로 답한다
     threshold = config.get()["rag"].get("clarify_score", 0.35)
     if not ctx.sources or max((float(s.get("score") or 0) for s in ctx.sources), default=0) < threshold:
         return True
@@ -290,6 +299,11 @@ def _fake_answer(ctx: Ctx) -> str:
             parts.append(c.get("fallback_message") or "죄송합니다. 문의하신 내용은 상담원 확인이 필요합니다.")
     if "llm_direct" in last:
         parts.append("네, 무엇을 도와드릴까요? 궁금하신 점을 편하게 말씀해 주세요.")
+    if ctx.as_guide:
+        parts.append("AS 안내\n\n" + ctx.as_guide)
+    if ctx.as_api:
+        parts.append("로그인하시면 아래 버튼으로 바로 접수하실 수 있어요." if ctx.conv_id is None
+                     else "아래 버튼으로 바로 접수하실 수 있어요.")
     if not parts:
         parts.append(c.get("fallback_message") or "죄송합니다. 다시 한 번 말씀해 주시겠어요?")
     return "\n\n".join(parts) + "\n\n(가짜 AI 모드 응답 — 실제 모델 연결 시 자연스러운 문장으로 생성됩니다)"
@@ -297,7 +311,7 @@ def _fake_answer(ctx: Ctx) -> str:
 
 # ============================================================ 실제 모드 (LLM tool calling)
 
-def _system_prompt(c: dict, *, image_attached: bool = False) -> str:
+def _system_prompt(c: dict, *, image_attached: bool = False, as_block: str = "") -> str:
     wd = "월화수목금토일"
     closed = ", ".join(wd[i] for i in db.jload(c.get("closed_days"), []))
     from datetime import timedelta
@@ -324,6 +338,8 @@ def _system_prompt(c: dict, *, image_attached: bool = False) -> str:
 4. 이미지 분석 결과는 눈에 보이는 대상과 불확실한 추정을 구분한다. 이미지에 없는 세부 사항을 단정하지 않는다.
 5. 절차는 읽기 쉬운 순서로 안내하고, 사용자의 언어에 맞춰 자연스럽고 충분한 설명을 제공한다. 불필요한 반복과 도구·모델·내부 처리 언급은 피한다.
 6. 예약 생성·조회는 아직 지원하지 않는다. 예약 요청에는 업체 연락처를 안내한다."""
+    if as_block:
+        prompt += "\n\n" + as_block
     if image_attached:
         return prompt + """
 
@@ -372,7 +388,10 @@ def _llm_run(ctx: Ctx, history: list[dict]) -> str:
             user_text += "\n\n[업체 매뉴얼 관련성 검색 결과]\n" + json.dumps(ctx.results["search_manual"], ensure_ascii=False)[:4000]
     # 이미지가 중심이 되도록 최근 대화만 남기고, 시스템 지침에 따라 관련 맥락만 활용한다.
     relevant_history = [] if pending_question else (history[-4:] if ctx.image else history)
-    messages: list[dict] = [{"role": "system", "content": _system_prompt(ctx.company, image_attached=bool(ctx.image))}, *relevant_history,
+    as_block = as_intake.guide_block(ctx.company, direct=ctx.as_direct, api=ctx.as_api,
+                                     guest=ctx.conv_id is None) if ctx.as_intent else ""
+    messages: list[dict] = [{"role": "system", "content": _system_prompt(ctx.company, image_attached=bool(ctx.image),
+                                                                         as_block=as_block)}, *relevant_history,
                             {"role": "user", "content": user_text}]
     for i in range(config.get()["ai"]["max_tool_rounds"]):
         # 첫 호출은 질문 판단(도구 선택), 도구 결과를 받은 뒤의 호출은 사실상 답변 작성
@@ -443,6 +462,7 @@ def _respond(company: dict, customer: dict, conv_id: int | None, text: str, imag
     ctx.progress_id, ctx.on_event = progress_id, on_event
     _stage(ctx, progress.UNDERSTAND)
     t0 = time.perf_counter()
+    _detect_as(ctx, history)
     if ai.mode() == "fake":
         _fake_plan(ctx)
         content = _fake_answer(ctx)
@@ -475,5 +495,36 @@ def _respond(company: dict, customer: dict, conv_id: int | None, text: str, imag
                               "ms": 0, "summary": str(e)[:200]})
             _fake_plan(ctx)
             content = _fake_answer(ctx)
-    return {"content": content, "trace": ctx.trace, "sources": ctx.sources[:4],
+    content, cards = _finish_as(ctx, content)
+    return {"content": content, "trace": ctx.trace, "sources": ctx.sources[:4], "cards": cards,
             "latency_ms": int((time.perf_counter() - t0) * 1000)}
+
+
+def _detect_as(ctx: Ctx, history: list[dict] | None) -> None:
+    """AS 의도 판단 → 업체 안내 문구·접수 API 준비. 안내 문구도 접수 API 도 없는 업체는 아무것도 하지 않는다."""
+    if history is None:
+        rows = db.all("""SELECT role, content FROM messages WHERE conversation_id = ? AND content IS NOT NULL
+                         ORDER BY id DESC LIMIT 7""", (ctx.conv_id,)) if ctx.conv_id else []
+        history = [r for r in reversed(rows)][:-1]   # 방금 저장한 이번 질문은 뺀다
+    ctx.as_intent, ctx.as_direct = as_intake.detect(ctx.text, history)
+    if not ctx.as_intent:
+        return
+    ctx.as_guide = (ctx.company.get("as_guide") or "").strip()
+    ctx.as_api = as_intake.intake_api(ctx.company)
+    if not ctx.as_guide and not ctx.as_api:
+        ctx.as_intent = ctx.as_direct = False
+
+
+def _finish_as(ctx: Ctx, content: str) -> tuple[str, list[dict]]:
+    """AS 안내를 쓴 답변: 지어낸 연락처를 지우고, 접수 대행 업체면 [AS 접수하기] 카드를 붙인다."""
+    if not ctx.as_intent:
+        return content, []
+    path = "접수 대행" if ctx.as_api else "안내 문구"
+    ctx.trace.append({"tool": "as_guide", "label": TOOL_LABELS["as_guide"], "args": {"direct": ctx.as_direct},
+                      "ok": True, "ms": 0, "summary": f"AS 의도 감지 → {path}"})
+    found = json.dumps(ctx.results.get("search_manual") or "", ensure_ascii=False)
+    content, removed = as_intake.scrub_contacts(content, [*as_intake.company_texts(ctx.company), found, ctx.text])
+    if removed:
+        ctx.trace.append({"tool": "contact_check", "label": TOOL_LABELS["contact_check"], "args": {}, "ok": True,
+                          "ms": 0, "summary": f"등록되지 않은 연락처 {removed}건을 지움"})
+    return content, [as_intake.card(ctx.as_api, conv_id=ctx.conv_id)] if ctx.as_api else []

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../api/client'
+import type { AsRequest } from '../../api/types'
 import AccountMenu, { type Account } from '../../components/AccountMenu'
 import { Icon, useToast } from '../../components/ui'
 import { go } from '../../lib/router'
 import { MOBILE, useMediaQuery } from '../../lib/useMediaQuery'
 import type { PublicCompany } from '../../lib/routerAgent'
 import CompanyChat from './CompanyChat'
+import AsRequestModal from './AsRequestModal'
 import RouterChat, { type RouterMsg } from './RouterChat'
 import Sidebar, { type ConvItem } from './Sidebar'
 
@@ -35,6 +37,24 @@ export default function Portal({ hash, account }: { hash: string; account: Accou
   }, [loggedIn])
   useEffect(() => { loadConvs() }, [loadConvs, account.user?.id])
 
+  // 사이드바 'AS 접수': 업체 회신은 서버에 쌓이므로, 다시 불러올 때·화면에 돌아올 때 확인한다.
+  // 처리 중인 접수가 있으면 화면을 보고 있는 동안 20초마다 확인한다.
+  const [asReqs, setAsReqs] = useState<AsRequest[]>([])
+  const [asOpen, setAsOpen] = useState<number | null>(null)
+  const loadAs = useCallback(() => {
+    if (!loggedIn) { setAsReqs([]); return }
+    api.get<AsRequest[]>('/api/customer/as-requests').then(setAsReqs).catch(() => setAsReqs([]))
+  }, [loggedIn])
+  useEffect(() => { loadAs() }, [loadAs, account.user?.id])
+  const waiting = asReqs.some((r) => r.status === 'received' || r.status === 'in_progress')
+  useEffect(() => {
+    const onBack = () => { if (document.visibilityState === 'visible') loadAs() }
+    addEventListener('focus', onBack); document.addEventListener('visibilitychange', onBack)
+    const t = waiting ? setInterval(() => { if (document.visibilityState === 'visible') loadAs() }, 20000) : undefined
+    return () => { removeEventListener('focus', onBack); document.removeEventListener('visibilitychange', onBack); if (t) clearInterval(t) }
+  }, [loadAs, waiting])
+  const onSent = useCallback(() => { loadConvs(); loadAs() }, [loadConvs, loadAs])
+
   useEffect(() => { setDrawer(false) }, [hash, mobile])   // 화면 이동·폭 변경 시 서랍 닫기
   useEffect(() => {
     if (!drawer) return
@@ -55,7 +75,8 @@ export default function Portal({ hash, account }: { hash: string; account: Accou
       {(!mobile || drawer) && (
         <Sidebar open={mobile || open} onToggle={mobile ? closeDrawer : toggle} drawer={mobile} onNavigate={() => setDrawer(false)}
           companies={companies} convs={convs} user={account.user} onLogin={account.onLogin}
-          activeConv={convId} activeCompany={companyId} onConvsChange={loadConvs} onNew={() => setRouterMsgs([])} />
+          activeConv={convId} activeCompany={companyId} onConvsChange={loadConvs} onNew={() => setRouterMsgs([])}
+          asRequests={asReqs} onAsOpen={setAsOpen} />
       )}
       <section className="portal-main" inert={mobile && drawer ? true : undefined}>
         {mobile ? (
@@ -71,9 +92,10 @@ export default function Portal({ hash, account }: { hash: string; account: Accou
           </header>
         ) : <div className="portal-top"><AccountMenu account={account} /></div>}
         {companyId || convId
-          ? <CompanyChat key={hash} companyId={companyId} convId={convId} companies={companies} account={account} onSent={loadConvs} />
+          ? <CompanyChat key={hash} companyId={companyId} convId={convId} companies={companies} account={account} onSent={onSent} />
           : <RouterChat companies={companies} messages={routerMsgs} setMessages={setRouterMsgs} />}
       </section>
+      {asOpen != null && <AsRequestModal id={asOpen} onClose={() => setAsOpen(null)} onSeen={loadAs} />}
     </div>
   )
 }

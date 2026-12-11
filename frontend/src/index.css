@@ -540,3 +540,34 @@ table.tbl { width: 100%; border-collapse: separate; border-spacing: 0; backgroun
 .bubble.streaming .md > :last-child::after { content: "▍"; margin-left: 1px; color: var(--primary); animation: blink 1s steps(2, start) infinite; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 @media (prefers-reduced-motion: reduce) { .bubble.streaming .md > :last-child::after { animation: none; } }
+
+/* ---------- AS 접수 대행·안내 ---------- */
+.msg-card { display: flex; align-items: center; gap: 12px; margin-top: 8px; padding: 12px 14px; background: #fff; border: 1px solid #c7c9f5; border-radius: 14px; box-shadow: var(--shadow-sm); max-width: 520px; }
+.msg-card .mc-ico { display: grid; place-items: center; width: 34px; height: 34px; flex-shrink: 0; border-radius: 10px; background: var(--primary-soft); color: var(--primary); }
+.msg-card .mc-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.msg-card .mc-text span { color: var(--text-2); font-size: 12.5px; }
+.msg-card .btn { flex-shrink: 0; }
+.as-form .fld { gap: 4px; }
+.consent { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 12px 14px; font-size: 13px; display: flex; flex-direction: column; gap: 8px; }
+.consent dl, .as-dl { display: grid; grid-template-columns: 84px 1fr; gap: 4px 10px; margin: 0; font-size: 13px; }
+.consent dt, .as-dl dt { color: var(--text-3); }
+.consent dd, .as-dl dd { margin: 0; white-space: pre-wrap; word-break: break-word; }
+.as-done { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 18px 0 6px; text-align: center; color: var(--text); }
+.as-done > svg { color: var(--ok); }
+.as-guide { background: var(--surface-2); border-radius: var(--radius-sm); padding: 12px 14px; font-size: 13px; }
+.as-history { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.as-history li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.as-history li .small { flex-basis: 100%; color: var(--text-2); }
+.side-as { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border: 0; border-radius: 10px; background: none; text-align: left; cursor: pointer; font: inherit; color: inherit; transition: background .12s; }
+.side-as:hover { background: #ebecf3; }
+.side-as .conv-text { display: flex; flex-direction: column; }
+.side-as .badge { flex-shrink: 0; font-size: 11px; }
+.new-dot { display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: var(--err); vertical-align: middle; }
+.code-box { margin: 4px 0 0; padding: 10px 12px; background: #f4f5fa; border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 12px; white-space: pre-wrap; word-break: break-all; max-height: 240px; overflow: auto; }
+.code-inline { padding: 7px 10px; background: #f4f5fa; border: 1px solid var(--border); border-radius: 8px; font-size: 12.5px; word-break: break-all; }
+.map-tbl { margin-top: 6px; }
+.map-tbl td .input { min-height: 32px; padding: 4px 8px; width: 100%; }
+.map-tbl tr.off td { color: var(--text-3); }
+.api-card.off { opacity: .65; }
+.api-actions { gap: 6px; margin-top: auto; }
+@media (max-width: 640px) { .msg-card { flex-wrap: wrap; } .msg-card .btn { width: 100%; } }

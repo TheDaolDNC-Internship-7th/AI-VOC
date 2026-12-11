@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import type { Message } from '../../api/types'
+import type { Card, Message } from '../../api/types'
 import Markdown from '../../components/Markdown'
 import { Badge, Icon } from '../../components/ui'
 import { hhmm } from '../../lib/format'
@@ -8,7 +8,8 @@ import { hhmm } from '../../lib/format'
 // 화면에서만 숨긴다 — API 응답(trace·sources.score)은 그대로다.
 // avatar: 상담원 아바타 (없으면 업체명 첫 글자)
 // dev: 종합 테스트의 개발자 모드 — 에이전트 판단 이력(도구·입력·결과 요약·시간)과 근거 문서(점수)를 펼쳐 보인다.
-export default function MessageList({ messages, companyName, audience = 'customer', avatar, dev = false }: { messages: Message[]; companyName: string; audience?: 'customer' | 'company'; avatar?: ReactNode; dev?: boolean }) {
+// onCard: 답변 아래 카드([AS 접수하기]) 버튼을 눌렀을 때. 없으면 버튼이 비활성(상담 현황 등 보기 전용 화면).
+export default function MessageList({ messages, companyName, audience = 'customer', avatar, dev = false, onCard }: { messages: Message[]; companyName: string; audience?: 'customer' | 'company'; avatar?: ReactNode; dev?: boolean; onCard?: (c: Card) => void }) {
   const showDebug = audience === 'company' || dev
   return (
     <>
@@ -46,6 +47,7 @@ export default function MessageList({ messages, companyName, audience = 'custome
                 </details>
               )}
             </div>
+            {m.cards?.map((c, i) => c.type === 'as_intake' && <AsCard key={i} card={c} onClick={onCard && !c.preview ? () => onCard(c) : undefined} />)}
             {dev && m.id !== 0 && <TracePanel m={m} />}
           </div>
           <span className="time">{hhmm(m.created_at)}</span>
@@ -71,6 +73,22 @@ function TracePanel({ m }: { m: Message }) {
         ))}
       </ol>
       <div className="muted">근거 문서 {m.sources.length}건{m.sources.length > 0 && ` · 최고 점수 ${Math.max(...m.sources.map((s) => s.score))}`}</div>
+    </div>
+  )
+}
+
+/** [AS 접수하기] 카드: 업체 접수 API로 접수를 대신 전달한다 (경로 A). */
+function AsCard({ card, onClick }: { card: Card; onClick?: () => void }) {
+  const desc = card.preview ? '종합 테스트에서는 카드 모양만 확인할 수 있어요. 실제 접수는 고객 상담에서 열립니다.'
+    : card.login_required ? '로그인하면 연락처와 증상을 입력해 업체에 바로 접수할 수 있어요.'
+      : '연락처와 증상을 입력하면 업체에 바로 접수해 드려요. 입력한 개인정보는 전달 후 바로 지웁니다.'
+  return (
+    <div className="msg-card">
+      <span className="mc-ico"><Icon name="listChecks" size={18} /></span>
+      <div className="mc-text"><b>채팅으로 AS 접수</b><span>{desc}</span></div>
+      <button className="btn primary sm" disabled={!onClick} onClick={onClick}>
+        {card.login_required ? '로그인하고 접수' : 'AS 접수하기'}
+      </button>
     </div>
   )
 }

@@ -123,6 +123,22 @@ COMPANIES = [
     },
 ]
 
+# AS 안내 문구 (업체 설정 › 상담 메시지 › AS 안내). 경동 나비엥은 데모 업체 API로 채팅 AS 접수 대행(경로 A)까지 켠다.
+AS_GUIDES = {
+    "경동 나비엥": """- 제품에 문제가 있을 경우 구입 후 2년 AS 기간 중 무상 수리합니다 (본인 귀책 제외).
+- 2년이 지난 경우와 본인 귀책(외부 충격·임의 분해 등)은 유상 수리입니다. 출장비 20,000원과 부품비가 듭니다.
+- 가스 냄새가 나면 바로 가스 밸브를 잠그고 창문을 연 뒤 도시가스사에 연락하세요.
+- 연락처와 증상(사진 포함)을 메일로 보내 주시면 담당자가 연락드립니다.
+- 문의 전화: 1588-3333 (08:00~20:00, 연중무휴), 메일: as@navieng-parody.example""",
+    "샘성": """- 제품 보증 기간(구입 후 1년, 일부 부품 2년) 안의 정상 사용 중 고장은 무상 수리합니다.
+- 보증 기간이 지났거나 사용자 과실로 인한 고장은 유상 수리입니다.
+- 서비스 접수는 서비스센터(1588-1111)로 연락하시거나, 증상과 모델명을 메일(cs@samsung-parody.example)로 보내 주세요.""",
+    "쿠커": """- 구입 후 1년 이내 제품 결함은 무상 수리, 이후에는 유상 수리입니다 (소모품 제외).
+- 연락처와 증상(사진 포함)을 메일(cs@cooker-parody.example)로 보내 주시면 연락드립니다.
+- 문의 전화: 1577-4444 (평일 09:00~18:00)""",
+}
+DEMO_AS_COMPANY = "경동 나비엥"
+
 CUSTOMERS = [("김민준", "minjun@example.com", "010-1111-2222"), ("이서연", "seoyeon@example.com", "010-3333-4444"),
              ("박지호", "jiho@example.com", "010-5555-6666")]
 
@@ -164,6 +180,7 @@ def ensure() -> bool:
                                     "stored_path": rel, "created_at": created})
             if not db.one("SELECT id FROM knowledge_chunks WHERE doc_id = ? AND embedding_vector IS NOT NULL LIMIT 1", (did,)):
                 rag.ingest(did)
+    as_demo()
     for name, email, phone in CUSTOMERS:
         if not db.one("SELECT id FROM users WHERE email = ?", (email,)):
             db.insert("users", {"role": "customer", "name": name, "email": email, "phone": phone, "created_at": created})
@@ -208,7 +225,48 @@ def ensure() -> bool:
     return True
 
 
+def as_demo() -> list[str]:
+    """AS 접수 대행·안내 데모: AS 안내 문구가 비어 있는 데모 업체에 문구를 넣고, 경동 나비엥에 데모 업체 API를 등록한다.
+    이미 있는 값은 건드리지 않는다. 기존 DB에도 쓸 수 있다: uv run python -m app.seed --as-demo"""
+    from .services import secrets
+
+    done: list[str] = []
+    for name, guide in AS_GUIDES.items():
+        c = db.one("SELECT id, as_guide FROM companies WHERE name = ?", (name,))
+        if c and not (c["as_guide"] or "").strip():
+            db.update("companies", c["id"], {"as_guide": guide})
+            done.append(f"{name}: AS 안내 문구")
+    c = db.one("SELECT id, tools FROM companies WHERE name = ?", (DEMO_AS_COMPANY,))
+    if c and not db.one("SELECT id FROM company_apis WHERE company_id = ? AND purpose = 'as_intake'", (c["id"],)):
+        srv = config.get()["server"]
+        now = db.now()
+        fmap = [{"key": "name", "field": "customer_name", "required": True},
+                {"key": "phone", "field": "customer_phone", "required": True},
+                {"key": "address", "field": "visit_address", "required": True},
+                {"key": "product", "field": "model", "required": False},
+                {"key": "purchase_date", "field": "purchased_on", "required": False},
+                {"key": "symptom", "field": "symptom", "required": True},
+                {"key": "photo", "field": "photo", "required": False}]
+        db.insert("company_apis", {
+            "company_id": c["id"], "name": "AS 접수 (데모 업체 API)", "purpose": "as_intake", "method": "POST",
+            "url": f"http://{srv['host']}:{srv['port']}/api/dev/fake-vendor/as/{c['id']}",
+            "spec": "데모 업체 API (개발 환경 전용). 접수번호를 돌려주고 잠시 뒤 '처리 중'·'완료'를 회신한다.",
+            "auth_type": "bearer", "auth_secret": secrets.encrypt("demo-token"), "field_map": db.jdump(fmap),
+            "receipt_path": "data.receipt_no", "webhook_secret": secrets.encrypt(secrets.new_webhook_secret()),
+            "enabled": True, "created_at": now, "updated_at": now})
+        tools = db.jload(c["tools"], [])
+        if "external_api" not in tools:
+            db.update("companies", c["id"], {"tools": db.jdump([*tools, "external_api"])})
+        done.append(f"{DEMO_AS_COMPANY}: 데모 업체 API 등록, '외부 API 사용' 켬")
+    return done
+
+
 if __name__ == "__main__":
+    import sys
+
     db.init()
-    print("데모 데이터를 만들었습니다." if ensure() else "DB에 이미 사용자가 있어 아무것도 하지 않았습니다.")
+    if "--as-demo" in sys.argv:
+        print("\n".join(as_demo()) or "이미 AS 데모 설정이 있어 아무것도 하지 않았습니다.")
+    else:
+        print("데모 데이터를 만들었습니다." if ensure() else "DB에 이미 사용자가 있어 아무것도 하지 않았습니다.")
     db.close()

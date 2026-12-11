@@ -340,7 +340,7 @@ def _guest_answer(company: dict, text: str, img_path: Path | None, past: list[di
         if img_path:
             img_path.unlink(missing_ok=True)
     return {"id": 0, "role": "assistant", "content": r["content"], "trace": r["trace"], "sources": r["sources"],
-            "latency_ms": r["latency_ms"], "image_url": None, "created_at": db.now()}
+            "cards": r.get("cards") or [], "latency_ms": r["latency_ms"], "image_url": None, "created_at": db.now()}
 
 
 @router.get("/progress/{request_id}")

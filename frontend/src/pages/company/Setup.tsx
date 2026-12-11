@@ -10,13 +10,13 @@ import { useCompany } from './useCompany'
 const TOOLS: { key?: string; label: string; desc: string }[] = [
   { key: 'search_manual', label: '매뉴얼 검색', desc: '등록한 지식에서 근거를 찾아 답변합니다.' },
   { key: 'analyze_image', label: '이미지 인식', desc: '고객이 보낸 사진(오류 화면, 파손 부위)을 분석합니다.' },
-  { label: '외부 API 사용', desc: "'API 등록'에 등록한 API로 주문·예약 등을 조회합니다." },
+  { key: 'external_api', label: '외부 API 사용', desc: "'API 등록'의 AS 접수 API로 채팅에서 AS 접수를 대행합니다. 끄면 AS 안내 문구로만 안내합니다." },
   { label: '웹 검색', desc: '매뉴얼에 없는 최신 정보를 웹에서 찾아 답변합니다.' },
   { label: '선택지 제공', desc: '답변 끝에 고객이 고를 수 있는 버튼을 보여 줍니다.' },
 ]
 
 const SAVE_FIELDS = ['name', 'category', 'description', 'address', 'phone', 'email', 'open_time', 'close_time',
-  'closed_days', 'greeting', 'fallback_message', 'persona', 'tools'] as const
+  'closed_days', 'greeting', 'fallback_message', 'persona', 'as_guide', 'tools'] as const
 const snapshot = (c: Company) => JSON.stringify(SAVE_FIELDS.map((k) => c[k]))
 
 export default function Setup() {
@@ -71,7 +71,10 @@ export default function Setup() {
                 const on = !!t.key && company.tools.includes(t.key)
                 return (
                   <div key={t.label} className={`tool-row ${on ? 'on' : ''} ${t.key ? '' : 'soon'}`}>
-                    <div className="grow"><b>{t.label}</b>{!t.key && <Badge>준비 중</Badge>}<div className="small muted">{t.desc}</div></div>
+                    <div className="grow"><b>{t.label}</b>{!t.key && <Badge>준비 중</Badge>}<div className="small muted">{t.desc}</div>
+                      {t.key === 'external_api' && on && !company.as_api?.enabled && (
+                        <div className="hint err">켜져 있는 AS 접수 API가 없습니다. 'API 등록'에서 용도를 'AS 접수'로 등록하세요. 그때까지는 AS 안내 문구로 안내합니다.</div>
+                      )}</div>
                     <Switch checked={on} disabled={!t.key} label={t.label} onChange={(v) => t.key && toggle(t.key, v)} />
                   </div>
                 )
@@ -88,6 +91,10 @@ export default function Setup() {
               <label className="fld"><span className="lbl">답변할 수 없을 때 안내</span>
                 <textarea className="textarea short" value={company.fallback_message ?? ''} onChange={(e) => set('fallback_message', e.target.value)} />
                 <span className="hint">등록한 지식에서 근거를 찾지 못했을 때 (추측 답변 방지)</span></label>
+              <label className="fld"><span className="lbl">AS 안내</span>
+                <textarea className="textarea" value={company.as_guide ?? ''} maxLength={3000} onChange={(e) => set('as_guide', e.target.value)}
+                  placeholder={'예:\n- 구입 후 2년 AS 기간 중 무상 수리합니다 (본인 귀책 제외)\n- 2년이 지나면 유상 수리입니다\n- 연락처와 증상(사진 포함)을 메일로 보내 주시면 연락드립니다\n- 문의 전화: 000-0000-0000, 메일: as@example.com'} />
+                <span className="hint">고객이 수리·AS·고장·보증을 문의할 때만 AI 상담원이 이 내용으로 안내합니다. 여기 적은 연락처·기준만 말하고, 없는 번호는 지웁니다.</span></label>
               <label className="fld"><span className="lbl">상담 말투·지침</span>
                 <textarea className="textarea" value={company.persona ?? ''} onChange={(e) => set('persona', e.target.value)}
                   placeholder='예: "안전 관련 내용은 먼저 강조한다"' /></label>

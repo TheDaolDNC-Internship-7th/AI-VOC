@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from .. import config, db
 from ..deps import role
-from ..services import agent, ai, audit, rag, streaming
+from ..services import agent, ai, as_intake, audit, rag, streaming
 
 router = APIRouter(prefix="/api/company", tags=["company"])
 manager = role("company")
@@ -39,10 +39,15 @@ def get_me(u: dict = Depends(manager)):
         "conversations": db.one("""SELECT COUNT(*) n FROM conversations v JOIN users u ON u.id = v.customer_id
                                    WHERE v.company_id=? AND u.role='customer'""", (c["id"],))["n"],
         "bookings": db.one("SELECT COUNT(*) n FROM bookings WHERE company_id=? AND status='booked'", (c["id"],))["n"],
+        "as_requests": db.one("SELECT COUNT(*) n FROM as_requests WHERE company_id=?", (c["id"],))["n"],
     }
+    api = db.one("""SELECT id, name, enabled FROM company_apis WHERE company_id = ? AND purpose = 'as_intake'
+                    ORDER BY enabled DESC, id DESC LIMIT 1""", (c["id"],))
+    c["as_api"] = api  # 업체 설정 화면: '외부 API 사용'을 켰는데 AS 접수 API 가 없으면 안내
     c["tool_catalog"] = [
         {"key": "search_manual", "label": "매뉴얼 검색 (RAG)", "desc": "등록한 지식에서 답을 찾아 응답"},
         {"key": "analyze_image", "label": "이미지 인식", "desc": "고객이 보낸 사진을 비전 모델로 분석"},
+        {"key": "external_api", "label": "외부 API 사용", "desc": "API 등록의 AS 접수 API로 채팅에서 AS 접수를 대행"},
     ]
     return c
 
@@ -60,6 +65,7 @@ class CompanyIn(BaseModel):
     greeting: str | None = None
     fallback_message: str | None = None
     persona: str | None = None
+    as_guide: str | None = None
     tools: list[str] | None = None
 
 
@@ -69,6 +75,8 @@ def put_me(body: CompanyIn, u: dict = Depends(manager)):
     data = body.model_dump(exclude_none=True)
     if "tools" in data:
         data["tools"] = db.jdump([t for t in data["tools"] if t in agent.TOOL_GROUPS])
+    if len(data.get("as_guide") or "") > 3000:
+        raise HTTPException(400, "AS 안내는 3,000자까지 입력할 수 있습니다.")
     if "closed_days" in data:
         data["closed_days"] = db.jdump(sorted(set(d for d in data["closed_days"] if 0 <= d <= 6)))
     db.update("companies", c["id"], data)

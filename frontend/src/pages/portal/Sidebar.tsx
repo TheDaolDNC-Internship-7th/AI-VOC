@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react'
 import { api } from '../../api/client'
-import type { User } from '../../api/types'
-import { Icon, useToast } from '../../components/ui'
+import type { AsRequest, User } from '../../api/types'
+import { Badge, Icon, useToast } from '../../components/ui'
+import { AS_STATUS } from '../../lib/format'
 import { go } from '../../lib/router'
 import type { PublicCompany } from '../../lib/routerAgent'
 
@@ -11,6 +12,7 @@ interface Props {
   open: boolean; onToggle: () => void; companies: PublicCompany[]; convs: ConvItem[]
   user: User | null; onLogin: () => void; activeConv: number | null; activeCompany: number | null
   onConvsChange: () => void; onNew: () => void
+  asRequests: AsRequest[]; onAsOpen: (id: number) => void   // 사이드바 'AS 접수' (로그인하고 접수한 것이 있을 때만 보인다)
   drawer?: boolean          // 모바일: 화면 위로 밀려 나오는 서랍 (Portal 이 열고 닫는다)
   onNavigate?: () => void   // 업체·대화를 고르면 부른다 (모바일 서랍 닫기)
 }
@@ -103,6 +105,22 @@ export default function Sidebar(p: Props) {
           )
         })}
         {!groups.length && <div className="side-empty">{term ? '검색 결과가 없습니다.' : '등록된 업체가 없습니다.'}</div>}
+
+        {p.user && p.asRequests.length > 0 && (
+          <>
+            <div className="side-title mt-16">AS 접수</div>
+            {p.asRequests.map((r) => (
+              <button key={r.id} className="side-as" onClick={() => { p.onAsOpen(r.id); p.onNavigate?.() }}
+                aria-label={`${r.company_name} AS 접수 ${AS_STATUS[r.status]?.[0] ?? r.status_label}${r.customer_seen ? '' : ', 새 회신'}`}>
+                <span className="conv-text">
+                  <span className="ti">{r.company_name}{!r.customer_seen && <span className="new-dot" aria-hidden="true" />}</span>
+                  <span className="co">{r.created_at.slice(5, 10).replace('-', '/')} 접수 · {r.receipt_no}</span>
+                </span>
+                <Badge tone={AS_STATUS[r.status]?.[1]}>{AS_STATUS[r.status]?.[0] ?? r.status_label}</Badge>
+              </button>
+            ))}
+          </>
+        )}
 
         <div className="side-title mt-16">대화 기록</div>
         {!p.user && (

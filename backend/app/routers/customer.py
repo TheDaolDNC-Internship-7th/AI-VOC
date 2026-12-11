@@ -20,7 +20,7 @@ customer = role("customer", "company", "admin")  # 상담하는 사람 (이름�
 
 
 def message_view(m: dict) -> dict:
-    return {**m, "trace": db.jload(m["trace"], []), "sources": db.jload(m["sources"], []),
+    return {**m, "trace": db.jload(m["trace"], []), "sources": db.jload(m["sources"], []), "cards": db.jload(m.get("cards"), []),
             "image_url": f"/api/files/{m['image_path']}" if m.get("image_path") else None}
 
 
@@ -162,6 +162,7 @@ def _answer(v: dict, company: dict, u: dict, cid: int, user_mid: int, text: str,
                   detail="도구: " + (", ".join(t["tool"] for t in r["trace"]) or "없음"), latency_ms=r["latency_ms"])
     mid = db.insert("messages", {"conversation_id": cid, "role": "assistant", "content": r["content"],
                                  "trace": db.jdump(r["trace"]), "sources": db.jdump(r["sources"]),
+                                 "cards": db.jdump(r["cards"]) if r.get("cards") else None,
                                  "latency_ms": r["latency_ms"], "created_at": db.now()})
     db.update("conversations", cid, {"updated_at": db.now()})
     return message_view(db.one("SELECT * FROM messages WHERE id = ?", (mid,)))
