@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../api/client'
-import type { Message } from '../../api/types'
+import type { Card, Message } from '../../api/types'
 import type { Account } from '../../components/AccountMenu'
 import { AnswerWaiting, nearBottom, useAnswerProgress } from '../../components/AnswerProgress'
+import AsIntakeModal from '../../components/AsIntakeModal'
 import PromptBox from '../../components/PromptBox'
 import { Icon, useToast } from '../../components/ui'
 import { go } from '../../lib/router'
@@ -28,6 +29,7 @@ export default function CompanyChat({ companyId, convId, companies, account, onS
   const prog = useAnswerProgress()  // 답변 대기 단계 (질문 이해 → 매뉴얼 검색 → 답변 작성)와 받는 중인 답변 글자
   const abortRef = useRef<AbortController | null>(null)
   const [missing, setMissing] = useState(false)
+  const [intake, setIntake] = useState(false)   // AS 접수 팝업 (경로 A)
   const bodyRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const toast = useToast()
@@ -107,6 +109,17 @@ export default function CompanyChat({ companyId, convId, companies, account, onS
     } finally { setBusy(false); prog.stop() }
   }
 
+  // [AS 접수하기] 카드: 비회원은 로그인 안내, 로그인 고객은 접수 팝업
+  const onCard = (c: Card) => {
+    if (c.type !== 'as_intake') return
+    if (!user || c.login_required) { account.onLogin(); return }
+    if (conv) setIntake(true)
+  }
+  const afterIntake = async () => {
+    onSent()
+    if (conv) setConv(await api.get<Conv>(`/api/customer/conversations/${conv.id}`))
+  }
+
   if (missing) {
     return (
       <div className="conv"><div className="state-card">
@@ -133,9 +146,10 @@ export default function CompanyChat({ companyId, convId, companies, account, onS
         {user && user.role !== 'customer' && (
           <div className="inline-note">내부 상담입니다. 업체 상담 현황에 '내부'로 표시되고 대화 수 통계에서는 빠집니다.</div>
         )}
-        <MessageList messages={messages} companyName={name} />
+        <MessageList messages={messages} companyName={name} onCard={onCard} />
         {busy && <AnswerWaiting stage={prog.stage} elapsed={prog.elapsed} text={prog.text} companyName={name} />}
       </div>
+      {intake && conv && <AsIntakeModal convId={conv.id} onClose={() => setIntake(false)} onDone={afterIntake} />}
       <div className="conv-input">
         {image && <div className="att-chip"><img src={imageUrl} alt="" /><span className="ellipsis">{image.name}</span><button className="icon-btn xs" aria-label="첨부 빼기" onClick={clearImage}><Icon name="x" size={14} /></button></div>}
         <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => setImage(e.target.files?.[0] ?? null)} />

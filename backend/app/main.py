@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
 from . import config, db
-from .routers import admin, auth, company, customer, public
+from .routers import admin, as_intake, auth, company, customer, public
 from .services import ai, audit, rag
 
 log = logging.getLogger("voc")
@@ -21,7 +21,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 app = FastAPI(title="AI VOC 상담 플랫폼 (프로토타입)", version="0.1.0")
 app.add_middleware(CORSMiddleware, allow_origins=config.get()["server"]["cors_origins"],
                    allow_methods=["*"], allow_headers=["*"])
-for r in (auth.router, admin.router, company.router, customer.router, public.router):
+for r in (auth.router, admin.router, company.router, customer.router, public.router, as_intake.router):
     app.include_router(r)
 
 

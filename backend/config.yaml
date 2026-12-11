@@ -74,6 +74,14 @@ rag:
   min_score: 0.25             # 이 점수 미만이면 '관련 매뉴얼 없음' 으로 처리. evals/run_rag.py 결과로 정함 (bge-m3 기준)
   clarify_score: 0.35         # 이 점수보다 낮으면 바로 답하지 않고 추가 정보를 확인
 
+as_intake:                    # AS 접수 대행 (업체 접수 API 호출·결과 회신)
+  dev: true                   # 개발 환경: http 주소와 내 PC(127.0.0.1) 주소 허용, 데모 업체 API(/api/dev/fake-vendor) 켜기. 운영은 false
+  timeout_s: 10               # 업체 API 응답 제한 시간
+  max_response_kb: 1024       # 업체 API 응답 최대 크기
+  retries: 1                  # 실패 시 다시 시도 횟수
+  webhook_tolerance_s: 300    # 회신 서명 시각 허용 범위 (재전송 공격 방지)
+  demo_delays_s: [8, 20]      # 데모 업체 API: 접수 후 '처리 중', '완료' 회신까지 걸리는 시간
+
 booking:
   days_ahead: 7               # 예약 가능한 날짜 범위
   slot_minutes: 60

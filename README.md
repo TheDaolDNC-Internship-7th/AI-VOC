@@ -193,6 +193,16 @@ uv run python -m app.kb_import kb_all_20261211-1500.zip --replace
 - 업체는 이름으로 찾습니다. 다른 업체로 넣으려면 `--company`. 받는 쪽 백엔드가 켜져 있어도 됩니다.
 - zip에는 업로드 원본이 들어 있으니 팀 밖으로 공유하지 마세요.
 
+### AS 접수 대행·안내
+고객이 수리·AS를 문의하면 업체가 쓴 **AS 안내 문구**(업체 설정 › 상담 메시지)로 안내하고, 업체가 **AS 접수 API**(API 등록, 용도 'AS 접수')를 켜 두면 채팅의 [AS 접수하기] 버튼으로 접수를 대신 전달합니다. 처리 결과는 업체가 회신 주소로 알려 주면 고객 사이드바 'AS 접수'에 보입니다.
+```bash
+cd backend
+uv run python -m app.seed --as-demo   # 기존 DB에 데모 설정 (경동 나비엥: 안내 문구 + 데모 업체 API)
+```
+- 접수 팝업 개인정보(이름·연락처·주소·사진)는 업체로 전달한 뒤 바로 버리고 저장하지 않습니다.
+- `config.yaml`의 `as_intake.dev: true`(개발)는 http·127.0.0.1 주소와 데모 업체 API(`/api/dev/fake-vendor`)를 허용합니다. 운영은 `false`.
+- 인증 키 암호화 키는 `.env`의 `VOC_SECRET_KEY` (없으면 `backend/data/secret.key`를 만들어 씀). 상세: [report/2026-12-11-as-intake.md](report/2026-12-11-as-intake.md)
+
 ### 테스트·검색 평가
 ```bash
 cd backend
