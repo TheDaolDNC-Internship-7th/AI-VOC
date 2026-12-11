@@ -53,15 +53,17 @@ def models_info() -> list[dict]:
 
 def chat(messages: list[dict], *, tools: list[dict] | None = None, company_id: int | None = None,
          tool_tag: str | None = None, model: str | None = None, kind: str = "chat",
-         on_text: Callable[[str], None] | None = None) -> dict:
-    """OpenAI 호환 chat completion 1회. 반환: choices[0].message (dict).
-    on_text 를 주면 스트리밍으로 받아 답변 글자 조각을 생기는 대로 넘긴다 (반환 값은 같다)."""
+         on_text: Callable[[str], None] | None = None, options: dict | None = None) -> dict:
+    """OpenAI 호환 chat completion 1회. 반환: choices[0].message (dict, 끝난 이유 finish_reason 포함).
+    on_text 를 주면 스트리밍으로 받아 답변 글자 조각을 생기는 대로 넘긴다 (반환 값은 같다).
+    options 는 요청 본문에 덧붙일 값 (temperature·max_tokens 등, 설정값보다 우선)."""
     c = cfg()
     model = model or c["chat_model"]
     body: dict[str, Any] = {"model": model, "messages": messages, "temperature": c.get("temperature", 0.3)}
     if tools:
         body["tools"] = tools
     body.update(c.get("extra_body") or {})
+    body.update(options or {})
     if on_text is not None:
         sent: list[str] = []
         try:
@@ -78,6 +80,7 @@ def chat(messages: list[dict], *, tools: list[dict] | None = None, company_id: i
         r.raise_for_status()
         data = r.json()
         msg = data["choices"][0]["message"]
+        msg["finish_reason"] = data["choices"][0].get("finish_reason")
         u = data.get("usage") or {}
         audit.usage(model, kind, company_id=company_id, tool=tool_tag,
                     tokens_in=u.get("prompt_tokens") or audit.approx_tokens(messages),

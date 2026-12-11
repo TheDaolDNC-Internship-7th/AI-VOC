@@ -28,6 +28,14 @@ pdf_layout:
   enabled: true               # 표·그림 영역을 찾고 의미만 임베딩 (스캔 페이지는 페이지당 비전 호출 1회 추가)
   max_regions_per_page: 12
 
+pdf_vlm:
+  # 비전 모델(Qwen)이 PDF 쪽 이미지를 마크다운으로 옮겨 등록 (글자 PDF는 글자 데이터를 함께 줌, 스캔 쪽은 OCR로 의심 단어 표시)
+  # auto = RunPod 프로필에서만 켬. 로컬은 쪽당 시간이 길어 기존 방식(글자 추출 + OCR)을 쓴다. true / false 로 강제할 수 있다
+  enabled: auto
+  dpi: 150                    # 쪽 이미지 해상도 (실험: 150이면 본문 글자를 충분히 읽음)
+  workers: 4                  # 동시에 보내는 쪽 수 (RunPod 1대 기준 쪽당 약 4.7초)
+  max_tokens: 8192            # 한 쪽 출력 상한 — 넘으면 잘림으로 보고 다시 시도
+
 pdf_images:
   # PDF 안 그림마다 비전 모델(ai.vision_model)로 1~2문장 설명을 만든다. 그림이 많은 PDF는 CPU 에서 등록이 가장 오래 걸리는 단계.
   # 느린 PC는 false: 그림 청크는 "PDF 안의 이미지"로만 등록되고, 화면 '청크 보기'에서 메모를 직접 달 수 있다.

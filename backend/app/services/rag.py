@@ -5,7 +5,7 @@ import re
 
 from .. import config, db
 from . import ai
-from .extractors import extract_document
+from .extractors import extract_document, vlm
 
 
 def _split_sections(text: str) -> list[tuple[str, str]]:
@@ -102,6 +102,8 @@ def _pieces(doc: dict) -> list[tuple[str, dict, str]]:
             if not content.strip():
                 continue
             meta = {**item.meta, "section": section} if section else dict(item.meta)
+            if meta.get("source") == "vlm" and "[그림:" not in content:
+                meta.pop("image", None)            # 쪽 이미지는 그림 설명이 든 조각에만
             prefix = doc["title"]
             if item.meta.get("page"):
                 prefix += f" (p.{item.meta['page']})"
@@ -118,7 +120,7 @@ def fail_interrupted() -> int:
     rows = db.all("SELECT id FROM knowledge_docs WHERE status = 'processing'")
     for r in rows:
         db.run("DELETE FROM knowledge_chunks WHERE doc_id = ?", (r["id"],))
-        db.update("knowledge_docs", r["id"], {"status": "error", "chunk_count": 0,
+        db.update("knowledge_docs", r["id"], {"status": "error", "chunk_count": 0, "progress": None,
                                               "error": "처리 중 서버가 다시 시작되어 중단됨 — 삭제 후 다시 등록하세요"})
     return len(rows)
 
@@ -141,14 +143,21 @@ def ingest(doc_id: int) -> int:
     rows = []
     for seq, ((text, meta, chunk_type), vector) in enumerate(zip(pieces, vectors)):
         rows.append((doc["company_id"], seq, text, db.jdump(meta), chunk_type, _vector_literal(vector)))
+    old_images = {db.jload(r["meta"], {}).get("image") for r in
+                  db.all("SELECT meta FROM knowledge_chunks WHERE doc_id = ?", (doc_id,))}
     db.replace_chunks(doc_id, rows)
-    db.update("knowledge_docs", doc_id, {"chunk_count": len(pieces), "status": "ready", "error": None})
+    # 새 청크가 더 쓰지 않는 그림 파일(예: 방식이 바뀌어 빠진 잘라 낸 그림)은 지운다
+    keep = {meta.get("image") for _, meta, _ in pieces} | set(vlm.stored_files(doc))
+    for rel in old_images - keep - {None, doc.get("stored_path")}:
+        (config.upload_dir() / rel).unlink(missing_ok=True)
+    db.update("knowledge_docs", doc_id, {"chunk_count": len(pieces), "status": "ready", "error": None, "progress": None})
     return len(pieces)
 
 
 def delete_document(doc: dict) -> None:
-    """문서 행(청크는 CASCADE)과 업로드 원본, PDF 에서 잘라낸 그림 파일까지 지운다."""
+    """문서 행(청크는 CASCADE)과 업로드 원본, PDF 에서 잘라낸 그림·비전 모델 결과 파일까지 지운다."""
     files = {doc["stored_path"]} if doc.get("stored_path") else set()
+    files.update(vlm.stored_files(doc))
     for row in db.all("SELECT meta FROM knowledge_chunks WHERE doc_id = ?", (doc["id"],)):
         image = db.jload(row["meta"], {}).get("image")
         if image:
