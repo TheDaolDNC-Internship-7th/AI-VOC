@@ -30,7 +30,7 @@
 | AI | `config.yaml` `ai.mode: openai`(**기본 = Ollama**, `qwen3.5:4b`) / `fake`(모델 없이 확인용). `chat_model` 하나가 판단+답변 — 역할 분리 전 |
 | 임베딩 | `embedding.mode: openai`(기본 = Ollama `bge-m3`, 1024차원) / `hash`(모델 없이 확인용, 같은 1024차원). `batch_size`(32)개씩 나눠 요청. 차원이 `embedding.dim`과 다르면 등록 실패. 기존 문서 재색인: `cd backend && uv run python -m app.reindex` |
 | 검색 | **pgvector** 코사인 거리로 같은 업체·`ready` 문서의 후보 `max(top_k×5, 20)`개를 SQL에서 뽑고, 파이썬에서 0.5 × 코사인 + 0.5 × 키워드(글자 2-gram·영숫자 코드)로 다시 정렬. 벡터 인덱스(HNSW)·`pg_trgm` 키워드 검색은 아직 없음 |
-| 지식 추출 (`services/extractors/`) | TXT·MD: UTF-8/CP949/EUC-KR 순으로 읽음. **PDF: PyMuPDF** — 글자 크기로 제목을 `##`로 표시, 표는 `열: 값` 형식의 표 청크, 100×80px 이상 그림은 잘라 저장하고 비전 모델 설명을 붙여 이미지 청크. 텍스트가 없거나 깨진 페이지만 **RapidOCR**(PP-OCRv5 한국어, CPU, 한 쪽 1~2초)로 OCR — **스캔본 지원은 필수 요구** (2026-12-09 확정). 글자 방향 분류기는 끔. OCR 모델(약 18MB)은 첫 OCR 때 `.venv`로 자동 다운로드 (`config.yaml` `pdf_ocr`). **HWP·HWPX**: LibreOffice로 PDF 변환 후 같은 처리. 이미지: 업체가 쓴 설명·태그(+자동 설명) 한 청크 |
+| 지식 추출 (`services/extractors/`) | TXT·MD: UTF-8/CP949/EUC-KR 순으로 읽음. **PDF: PyMuPDF** — 글자 크기로 제목을 `##`로 표시, 표는 `열: 값` 형식의 표 청크, 100×80px 이상 그림은 잘라 저장하고 비전 모델 설명을 붙여 이미지 청크. 텍스트가 없거나 깨진 페이지만 **RapidOCR**(PP-OCRv5 한국어, 로컬 CPU 한 쪽 1~2초 / runpod 프로필은 Pod GPU의 `POST /v1/ocr`, 2026-12-11)로 OCR — **스캔본 지원은 필수 요구** (2026-12-09 확정). 글자 방향 분류기는 끔. OCR 모델(약 18MB)은 첫 OCR 때 `.venv`로 자동 다운로드 (`config.yaml` `pdf_ocr`). **HWP·HWPX**: LibreOffice로 PDF 변환 후 같은 처리. 이미지: 업체가 쓴 설명·태그(+자동 설명) 한 청크 |
 | 지식 등록 처리 | 업로드는 파일 저장·문서 행 생성 후 바로 응답(`status: processing`), 추출·청킹·임베딩은 FastAPI BackgroundTasks. 끝나면 `ready`/`error`. 화면은 처리 중 문서가 있으면 3초마다 목록을 다시 읽음. 서버 재시작으로 중단된 문서는 시작 때 `error`로 표시. 이미지 청크는 화면에서 메모·태그를 고치면 다시 임베딩. PDF 그림 설명은 `pdf_images.caption`으로 끌 수 있음. 문서 삭제 때 원본과 PDF에서 잘라낸 그림 파일을 함께 지움 |
 | 지식 주고받기 (`app/kb_export.py`, `app/kb_import.py`) | 업체 하나의 문서·청크(임베딩 포함)·업로드 파일을 zip(manifest.json + files/)으로 내보내고 가져옴. 업체는 이름으로 찾고 문서·청크 id와 파일 경로는 새로 만듦. 임베딩 mode·model·dim이 다르면 거부. 같은 제목은 건너뜀(`--replace`로 교체). 대화·예약·계정은 대상 아님 |
 | 청킹 | 문장 단위로 `chunk_chars`(1400자)까지 묶음(문장을 자르지 않음, 넘는 한 문장만 강제 분할). 겹침 `chunk_overlap`(140자)도 문장 단위. 마크다운 제목은 청크 경계. 청크 앞에 `문서 제목 (p.쪽) > 소제목` 줄을 붙여 임베딩 |
@@ -158,6 +158,9 @@ fake_mode: false                   # true면 모든 역할을 규칙 기반 가�
 
 ### 클라우드 GPU 확장 (RunPod 등)
 - **현재 구현 (2026-12-11): 개인 `.env`의 모델 프로필.** `VOC_MODEL_PROFILE=local|runpod`. `runpod`이면 `config.py`가 `ai.base_url`·`api_key`·`chat_model`·`vision_model`을 `RUNPOD_*` 값으로 바꾸고 임베딩도 같은 서버로 보낸다(모델명은 `config.yaml`의 `bge-m3` 그대로 → 로컬과 오가도 재색인 없음). 필수 값(`RUNPOD_BASE_URL`·`RUNPOD_API_KEY`·`RUNPOD_CHAT_MODEL`)이 비면 시작 시 오류. 주소·토큰은 팀원마다 `.env`에만 둔다. 사용법: 루트 `RUNPOD.md`.
+- **OCR도 Pod에서 (2026-12-11):** runpod 프로필이면 `extractors/ocr.py`가 OCR할 페이지 PNG를 `{RUNPOD_BASE_URL}/ocr`에 같은 토큰으로 보낸다. 응답 `{"lines": [[글자, 점수, 상자 좌표], …]}`를 로컬 결과와 같은 규칙(점수 0.25 미만 제외, 표·그림 영역 제외, 위→아래 정렬)으로 합친다. 엔진 설정(PP-OCRv5, 방향 분류기 끔)은 `extractors/ppocr.py` 하나를 로컬과 Pod가 같이 쓴다.
+  - Pod 구성: `infra/runpod/ocr_server.py`(+`ppocr.py`)를 `/workspace/voc/`에 두고 127.0.0.1:8001로 띄운다. 외부 포트는 열지 않고 기존 8000번 게이트웨이가 인증한 `/v1/ocr`만 넘긴다. 검출·인식 모델이 모두 CUDA일 때만 시작(onnxruntime-gpu). **게이트웨이·`start.sh`·`start-ocr.sh`는 Pod에만 있고 저장소에는 없다** (남은 과제).
+  - PDF 추출은 쪽마다 OCR·비전 호출 시간을 로그로 남긴다(`PDF doc= page= profile= ocr_s= vision_s= total_s=`).
 - runpod 프로필에서는 LLM 오류 시 규칙 기반 대체(`_fake_plan`)를 하지 않고 503으로 알린다(고객·비회원·종합 테스트 동일). 고객 상담은 방금 저장한 질문·첨부·제목을 되돌려, 답 없는 질문이 다음 문맥에 섞이지 않게 한다. local 프로필은 기존처럼 규칙 기반으로 대체.
 - 아래 `model_servers` 역할별 서버 구조는 목표 설계로 남겨 둔다(아직 역할 분리 전).
 - `model_servers`에 서버를 하나 추가하고, 원하는 역할의 `server`를 바꾸면 된다. 코드는 바꾸지 않는다.

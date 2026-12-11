@@ -2,16 +2,53 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import tempfile
 import unicodedata
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
+from time import perf_counter
 
-from ... import config
+from ... import config, db
 from .. import ai
-from ... import db
 from .base import ExtractedItem
 from .ocr import extract_image_text
+
+
+@dataclass
+class PageTimings:
+    vision_s: float = 0.0
+    ocr_s: float = 0.0
+
+    def describe_image(self, *args, **kwargs):
+        start = perf_counter()
+        try:
+            return ai.describe_image(*args, **kwargs)
+        finally:
+            self.vision_s += perf_counter() - start
+
+    def read_text(self, *args):
+        start = perf_counter()
+        try:
+            return extract_image_text(*args)
+        finally:
+            self.ocr_s += perf_counter() - start
+
+
+@contextmanager
+def _page_timings(doc_id, page_no):
+    times = PageTimings()
+    start = perf_counter()
+    try:
+        yield times
+    finally:
+        logging.getLogger(__name__).info(
+            "PDF doc=%s page=%d profile=%s ocr_s=%.2f vision_s=%.2f total_s=%.2f",
+            doc_id, page_no, config.get()["model_profile"],
+            times.ocr_s, times.vision_s, perf_counter() - start,
+        )
 
 
 def _looks_broken(text: str, expect_korean: bool) -> bool:
@@ -95,7 +132,7 @@ def _table_texts(page) -> tuple[list, list[tuple[str, int]]]:
     return tables, pieces
 
 
-def _vision_regions(image_path: Path, doc: dict) -> list[dict]:
+def _vision_regions(image_path: Path, doc: dict, times: PageTimings) -> list[dict]:
     """스캔 페이지에서 표·그림 영역의 위치와 의미만 비전 모델로 찾는다."""
     layout_cfg = config.get().get("pdf_layout", {})
     if not layout_cfg.get("enabled", True) or ai.mode() == "fake":
@@ -108,7 +145,7 @@ def _vision_regions(image_path: Path, doc: dict) -> list[dict]:
 JSON 하나만 반환: {"regions":[{"type":"table|figure","bbox":[0,0,1000,1000],"title":"짧은 제목","description":"의미 설명"}]}
 표나 그림이 없으면 regions는 빈 배열입니다."""
     try:
-        raw = ai.describe_image(image_path, prompt, company_id=doc["company_id"])
+        raw = times.describe_image(image_path, prompt, company_id=doc["company_id"])
         match = re.search(r"\{.*\}", raw, flags=re.S)
         parsed = json.loads(match.group(0)) if match else {}
     except Exception:  # noqa: BLE001 — 레이아웃 판별 실패 시 본문 OCR은 계속한다.
@@ -166,7 +203,7 @@ def _region_item(page, doc: dict, page_no: int, index: int, kind: str,
                          chunk_type=kind, chunkable=False)
 
 
-def _describe_table(page, table, doc: dict, page_no: int, table_index: int) -> ExtractedItem | None:
+def _describe_table(page, table, doc: dict, page_no: int, table_index: int, times: PageTimings) -> ExtractedItem | None:
     """표 셀을 청크로 복사하지 않고 표의 용도와 구성을 요약한다."""
     if not config.get().get("pdf_layout", {}).get("enabled", True) or ai.mode() == "fake":
         return None
@@ -182,7 +219,7 @@ def _describe_table(page, table, doc: dict, page_no: int, table_index: int) -> E
         with tempfile.TemporaryDirectory(prefix="voc-table-caption-") as temp_dir:
             image_path = Path(temp_dir) / "table.png"
             page.get_pixmap(matrix=pymupdf.Matrix(2, 2), clip=rect, alpha=False).save(image_path)
-            caption = ai.describe_image(image_path, prompt, company_id=doc["company_id"]).strip()
+            caption = times.describe_image(image_path, prompt, company_id=doc["company_id"]).strip()
     except Exception:  # noqa: BLE001 — 실패하면 열 구조만 담은 짧은 요약으로 대체한다.
         return None
     if not caption or caption.startswith("[가짜 비전 모델]"):
@@ -205,7 +242,7 @@ def _has_full_page_image(page) -> bool:
 
 
 def _page_text(page, expect_korean: bool, table_rects, figure_rects, page_no: int,
-               doc: dict) -> tuple[str, bool, list[ExtractedItem]]:
+               doc: dict, times: PageTimings) -> tuple[str, bool, list[ExtractedItem]]:
     import pymupdf
 
     text = _blocks_text(page, exclude_rects=table_rects)
@@ -230,7 +267,7 @@ def _page_text(page, expect_korean: bool, table_rects, figure_rects, page_no: in
         with tempfile.TemporaryDirectory(prefix="voc-pdf-ocr-") as temp_dir:
             image_path = Path(temp_dir) / f"page-{page_no}.png"
             pixmap.save(image_path)
-            regions = _vision_regions(image_path, doc)
+            regions = _vision_regions(image_path, doc, times)
             # 기존 PDF 삽입 그림과 새로 찾은 표·도식의 내부 텍스트는 본문 OCR에서 제외한다.
             excluded_pixels = [(r.x0 * scale, r.y0 * scale, r.x1 * scale, r.y1 * scale)
                                for r in figure_rects if r.get_area() < page.rect.get_area() * 0.65]
@@ -246,7 +283,7 @@ def _page_text(page, expect_korean: bool, table_rects, figure_rects, page_no: in
                                     bounds, region["title"], region["description"])
                 if item:
                     region_items.append(item)
-            ocr_text = extract_image_text(image_path, excluded_pixels)
+            ocr_text = times.read_text(image_path, excluded_pixels)
     except Exception as exc:  # noqa: BLE001 — include OCR setup/model errors in the document status.
         raise RuntimeError(f"{page_no}쪽 한국어 OCR 실패: {exc}") from exc
 
@@ -260,7 +297,7 @@ def _page_text(page, expect_korean: bool, table_rects, figure_rects, page_no: in
     raise ValueError(f"{page_no}쪽에서 읽을 수 있는 텍스트를 추출하지 못했습니다. 스캔 품질을 확인하세요.")
 
 
-def _image_items(pdf, page, page_no: int, doc: dict, seen: set[str]) -> list[ExtractedItem]:
+def _image_items(pdf, page, page_no: int, doc: dict, seen: set[str], times: PageTimings) -> list[ExtractedItem]:
     import pymupdf
 
     items: list[ExtractedItem] = []
@@ -298,7 +335,7 @@ def _image_items(pdf, page, page_no: int, doc: dict, seen: set[str]) -> list[Ext
             caption = old_meta.get("caption", "")
             if not caption and config.get().get("pdf_images", {}).get("caption", True):
                 try:
-                    caption = ai.describe_image(
+                    caption = times.describe_image(
                         target, "이 그림의 제품·부품·상황을 1~2문장으로 설명하세요. "
                                 "버튼 이름, 숫자, 작은 라벨 등 그림 속 글자를 그대로 나열하지 마세요.",
                         company_id=doc["company_id"],
@@ -322,30 +359,31 @@ def extract_pdf(path: Path, doc: dict) -> list[ExtractedItem]:
     expect_korean = bool(re.search(r"[가-힣]", unicodedata.normalize("NFC", doc["title"] or "")))
     with pymupdf.open(path) as pdf:
         for page_no, page in enumerate(pdf, start=1):
-            tables, table_pieces = _table_texts(page)
-            table_rects = [pymupdf.Rect(table.bbox) for table in tables]
-            figure_rects = []
-            for image_info in page.get_images(full=True):
-                xref = image_info[0]
-                if xref:
-                    figure_rects.extend(rect for rect in page.get_image_rects(xref)
-                                        if rect.get_area() >= page.rect.get_area() * 0.003)
-            text, was_ocr, visual_items = _page_text(page, expect_korean, table_rects, figure_rects,
-                                                     page_no, doc)
-            if text.strip():
-                items.append(ExtractedItem(text, {"type": "text", "page": page_no,
-                                                  "source": "ocr" if was_ocr else "pdf_text"}))
-            items.extend(visual_items)
-            if not was_ocr:
-                described_tables = set()
-                for table_index, table in enumerate(tables, start=1):
-                    described = _describe_table(page, table, doc, page_no, table_index)
-                    if described:
-                        items.append(described)
-                        described_tables.add(table_index)
-                for table_text, table_index in table_pieces:
-                    if table_index not in described_tables:
-                        items.append(ExtractedItem(table_text, {"type": "table", "page": page_no,
-                                                                "table": table_index}, chunk_type="table"))
-            items.extend(_image_items(pdf, page, page_no, doc, seen_images))
+            with _page_timings(doc["id"], page_no) as times:
+                tables, table_pieces = _table_texts(page)
+                table_rects = [pymupdf.Rect(table.bbox) for table in tables]
+                figure_rects = []
+                for image_info in page.get_images(full=True):
+                    xref = image_info[0]
+                    if xref:
+                        figure_rects.extend(rect for rect in page.get_image_rects(xref)
+                                            if rect.get_area() >= page.rect.get_area() * 0.003)
+                text, was_ocr, visual_items = _page_text(page, expect_korean, table_rects, figure_rects,
+                                                         page_no, doc, times)
+                if text.strip():
+                    items.append(ExtractedItem(text, {"type": "text", "page": page_no,
+                                                      "source": "ocr" if was_ocr else "pdf_text"}))
+                items.extend(visual_items)
+                if not was_ocr:
+                    described_tables = set()
+                    for table_index, table in enumerate(tables, start=1):
+                        described = _describe_table(page, table, doc, page_no, table_index, times)
+                        if described:
+                            items.append(described)
+                            described_tables.add(table_index)
+                    for table_text, table_index in table_pieces:
+                        if table_index not in described_tables:
+                            items.append(ExtractedItem(table_text, {"type": "table", "page": page_no,
+                                                                    "table": table_index}, chunk_type="table"))
+                items.extend(_image_items(pdf, page, page_no, doc, seen_images, times))
     return items

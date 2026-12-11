@@ -2,6 +2,14 @@
 
 날짜 단위로 기록한다. (2026-12-08 오후부터 커밋 버전 번호를 쓰지 않음 — 이전 항목의 vX.XX는 당시 커밋 표기)
 
+## 2026-12-11 — 스캔 PDF OCR을 RunPod GPU로
+- runpod 프로필이면 스캔·깨진 PDF 페이지의 OCR을 Pod의 GPU(PP-OCRv5, onnxruntime-gpu)에서 한다(Codex 작업). 백엔드가 페이지 PNG를 `POST {RUNPOD_BASE_URL}/ocr`로 보내고, 로컬 프로필은 기존 CPU RapidOCR 그대로.
+- OCR 엔진 설정을 `extractors/ppocr.py`로 분리해 로컬·Pod가 같이 씀. Pod 서버 소스 `infra/runpod/ocr_server.py`(127.0.0.1:8001, 기존 게이트웨이 뒤, CUDA 아니면 시작 거부).
+- PDF 추출 로그에 쪽별 OCR·비전 시간.
+- 검토 후 보완: import 정렬, README의 OCR 모델 미리 받기 명령(`ocr._engine` → `ppocr.engine`) 수정, README·ARCHITECTURE·RUNPOD.md 정리.
+- 확인: pytest 27 통과. 같은 스캔 쪽을 로컬 경로와 RunPod 경로(서버와 같은 JSON으로 흉내)로 읽어 결과 같음. 실제 Pod 호출은 담당자 환경에서 확인 필요.
+- 상세: `report/2026-12-11-runpod-ocr.md`
+
 ## 2026-12-11 — RunPod 모델 프로필 (local ↔ runpod)
 - 각자 PC의 DB·백엔드·프런트는 그대로, 모델만 팀 RunPod을 쓰도록 `.env` `VOC_MODEL_PROFILE=local|runpod` 추가(Codex 작업). `RUNPOD_BASE_URL`·`API_KEY`·`CHAT_MODEL`(필수)·`VISION_MODEL`(선택). 채팅·비전·임베딩이 RunPod으로. 시작 로그·`/api/health`에 프로필 표시. 팀원 안내: 루트 `RUNPOD.md`.
 - runpod 프로필은 LLM 오류 시 규칙 기반 대체 없이 503 "상담 모델 호출에 실패했습니다".
