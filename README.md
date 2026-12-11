@@ -131,7 +131,8 @@ CPU에서 qwen3.5:4b는 답변 하나에 15~40초쯤 걸립니다. 임베딩 모
 
 DB·백엔드·프런트는 그대로 각자 PC에서 실행하고, 모델만 팀의 RunPod을 씁니다. 저장소 루트 `.env`에서 `VOC_MODEL_PROFILE`을 `local` 또는 `runpod`로 바꾸고 백엔드를 재시작합니다. RunPod 주소·토큰·모델 ID는 담당자에게 받아 `.env`에만 넣습니다(커밋 금지). 자세한 방법은 [RUNPOD.md](RUNPOD.md)를 봅니다.
 
-- 적용 여부는 백엔드 시작 로그나 `/api/health`의 `model_profile`로 확인합니다.
+- RunPod 모드에서는 채팅·이미지 분석·임베딩에 더해 **스캔 PDF 페이지의 OCR도 Pod의 GPU**에서 합니다(`POST /v1/ocr`). PDF 파싱과 DB는 그대로 각자 PC.
+- 적용 여부는 백엔드 시작 로그나 `/api/health`의 `model_profile`로 확인합니다. PDF 등록 중에는 로그의 `PDF doc=… page=…` 줄에서 쪽마다 OCR·비전 시간을 볼 수 있습니다.
 - RunPod 모드에서 모델 호출이 실패하면 규칙 기반 답변으로 대신하지 않고 "상담 모델 호출에 실패했습니다" 오류를 보여 줍니다. 고객 상담에서는 보낸 질문이 저장되지 않고 입력창으로 돌아갑니다.
 
 ---
@@ -163,11 +164,11 @@ DB·백엔드·프런트는 그대로 각자 PC에서 실행하고, 모델만 �
 |---|---|
 | TXT · MD | 그대로 읽음 (UTF-8, CP949) |
 | PDF | PyMuPDF로 글자를 읽음. 표는 표 청크, 그림은 이미지 모델 설명을 붙인 이미지 청크로 따로 저장 |
-| **스캔 PDF** | 글자가 없거나 깨진 페이지만 한국어 OCR(RapidOCR, CPU)로 읽음. 한 쪽에 1~2초 |
+| **스캔 PDF** | 글자가 없거나 깨진 페이지만 한국어 OCR(RapidOCR PP-OCRv5)로 읽음. 로컬은 CPU로 한 쪽에 1~2초, RunPod 모드는 Pod의 GPU OCR |
 | HWP · HWPX | LibreOffice로 PDF로 바꾼 뒤 PDF와 같이 처리 (LibreOffice 설치 필요) |
 | 이미지 | 업체가 쓴 설명·태그(+이미지 모델 자동 설명)로 검색 |
 
-- **OCR 모델은 처음 OCR할 때 인터넷에서 자동으로 받습니다** (약 18MB, `backend/.venv` 안에 저장). 미리 받아 두려면 `cd backend` 후 `uv run python -c "from app.services.extractors.ocr import _engine; _engine()"`. `.venv`를 지우고 다시 만들면 다시 받습니다.
+- **OCR 모델은 처음 OCR할 때 인터넷에서 자동으로 받습니다** (약 18MB, `backend/.venv` 안에 저장). 미리 받아 두려면 `cd backend` 후 `uv run python -c "from app.services.extractors.ppocr import engine; engine()"`. `.venv`를 지우고 다시 만들면 다시 받습니다.
 - OCR 설정(켜기·해상도)은 `config.yaml`의 `pdf_ocr`.
 - 등록은 백그라운드에서 진행되며, 목록의 상태가 `처리 중` → `검색 가능`/오류로 바뀝니다.
 - **PC가 느리면** `config.yaml`의 `pdf_images.caption: false`로 PDF 그림 설명(비전 모델 호출)을 끄세요. 그림이 많은 PDF에서 가장 오래 걸리는 단계입니다. 그림 청크는 "PDF 안의 이미지"로만 등록되고, '청크 보기'에서 메모를 달 수 있습니다.
