@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../../api/client'
+import { AnswerWaiting, useAnswerProgress } from '../../components/AnswerProgress'
+import Markdown from '../../components/Markdown'
 import PromptBox from '../../components/PromptBox'
 import { go } from '../../lib/router'
 import type { PublicCompany } from '../../lib/routerAgent'
 
-export interface RouterMsg { id: number; role: 'user' | 'assistant'; text: string; choices?: PublicCompany[]; handoff?: PublicCompany; handoffCancelled?: boolean; routeAction?: 'out_of_scope' }
+export interface RouterMsg { id: number; role: 'user' | 'assistant'; text: string; pending?: boolean; choices?: PublicCompany[]; handoff?: PublicCompany; handoffCancelled?: boolean; routeAction?: 'out_of_scope' }
 interface RouteResponse { action: 'ask' | 'connect' | 'out_of_scope'; message: string; company: PublicCompany | null; choices: PublicCompany[] }
 
 /** 라우팅 AI가 업체 상담으로 넘길 때, 고객이 처음 말한 문의를 업체 채팅 입력창에 미리 채워 두는 값 */
@@ -15,8 +17,10 @@ export default function RouterChat({ companies, messages, setMessages }: {
   const [busy, setBusy] = useState(false)
   const [handoffRemaining, setHandoffRemaining] = useState<number | null>(null)
   const [pendingCompany, setPendingCompany] = useState<PublicCompany | null>(null)
+  const prog = useAnswerProgress()
   const bodyRef = useRef<HTMLDivElement>(null)
   useEffect(() => { bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight, behavior: 'smooth' }) }, [messages.length, busy])
+  useEffect(() => { bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight }) }, [prog.text])
 
   useEffect(() => {
     if (!pendingCompany || handoffRemaining === null) return
@@ -32,34 +36,43 @@ export default function RouterChat({ companies, messages, setMessages }: {
 
   const push = (m: Omit<RouterMsg, 'id'>) => setMessages((list) => [...list, { ...m, id: Date.now() + Math.random() }])
 
-  const connect = (c: PublicCompany, message: string) => {
-    push({ role: 'assistant', text: message, handoff: c })
-    setPendingCompany(c)
-    setHandoffRemaining(5)
-  }
-
   const send = async (raw?: string) => {
     const t = (raw ?? text).trim()
     if (!t || busy || !companies.length) return
     setText('')
     setBusy(true)
+    prog.start()
     push({ role: 'user', text: t })
     const lastOutOfScope = messages.reduce((last, message, index) => message.routeAction === 'out_of_scope' ? index : last, -1)
     const contextMessages = lastOutOfScope >= 0 ? messages.slice(lastOutOfScope + 1) : messages
+    const responseId = Date.now() + Math.random()
+    setMessages((list) => [...list, { id: responseId, role: 'assistant', text: '', pending: true }])
     try {
-      const result = await api.post<RouteResponse>('/api/public/route', {
+      const result = await api.stream<RouteResponse>('/api/public/route', {
         history: [...contextMessages.map(({ role, text }) => ({ role, text })), { role: 'user', text: t }],
-      })
+      }, prog.onEvent)
+      // 모델 스트림이 여러 조각으로 오든 한 번에 오든 상담 화면과 같은 속도로 답변을 표시한다.
+      await prog.drain(result.message)
       if (result.action === 'connect' && result.company) {
-        connect(result.company, result.message)
+        setMessages((list) => list.map((message) => message.id === responseId
+          ? { ...message, text: result.message, pending: false, handoff: result.company! }
+          : message))
+        setPendingCompany(result.company)
+        setHandoffRemaining(5)
       } else {
-        push({ role: 'assistant', text: result.message, choices: result.choices,
-          ...(result.action === 'out_of_scope' ? { routeAction: 'out_of_scope' as const } : {}) })
+        setMessages((list) => list.map((message) => message.id === responseId
+          ? { ...message, text: result.message, pending: false, choices: result.choices,
+            ...(result.action === 'out_of_scope' ? { routeAction: 'out_of_scope' as const } : {}) }
+          : message))
         setBusy(false)
       }
     } catch (e) {
-      push({ role: 'assistant', text: `서비스 안내 AI에 연결하지 못했습니다. ${(e as Error).message}` })
+      setMessages((list) => list.map((message) => message.id === responseId
+        ? { ...message, text: `서비스 안내 AI에 연결하지 못했습니다. ${(e as Error).message}`, pending: false }
+        : message))
       setBusy(false)
+    } finally {
+      prog.stop()
     }
   }
 
@@ -80,12 +93,12 @@ export default function RouterChat({ companies, messages, setMessages }: {
     <div className="conv router-chat">
       <header className="conv-head"><b>AI VOC 안내</b></header>
       <div className="conv-body" ref={bodyRef}>
-        {messages.map((m, index) => m.role === 'user' ? (
+        {messages.map((m, index) => m.pending ? null : m.role === 'user' ? (
           <div key={m.id} className="msg user"><div className="bubble">{m.text}</div></div>
         ) : (
           <div key={m.id} className="msg">
             <div className="msg-col">
-              <div className="bubble">{m.text}</div>
+              <div className="bubble"><Markdown text={m.text} /></div>
               {m.handoffCancelled && <span className="handoff-cancelled">이동을 취소했습니다</span>}
               {m.choices && m.choices.length > 0 && !messages.slice(index + 1).some((item) => item.role === 'user') && (
                 <div className="choices route-choices">
@@ -113,9 +126,7 @@ export default function RouterChat({ companies, messages, setMessages }: {
             </div>
           </div>
         ))}
-        {busy && !messages[messages.length - 1]?.handoff && (
-          <div className="msg"><div className="bubble typing-dots" aria-label="답변 준비 중"><i /><i /><i /></div></div>
-        )}
+        {busy && !pendingCompany && <AnswerWaiting stage={prog.stage} elapsed={prog.elapsed} text={prog.text} />}
       </div>
       <div className="conv-input">
         <PromptBox value={text} onChange={setText} onSubmit={() => send()} disabled={busy} autoFocus placeholder="브랜드나 제품명을 알려주세요" />

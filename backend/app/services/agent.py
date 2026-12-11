@@ -64,6 +64,7 @@ class Ctx:
         self.progress_id: str | None = None        # 화면에 보여 줄 준비 단계 id (services/progress)
         self.on_event: Callable[[dict], None] | None = None   # 스트리밍 응답: {"stage"} {"delta"} {"reset"} 을 받는다
         self.streamed = False                      # 답변 글자를 이미 화면에 보냈는지
+        self.suppress_stream = False               # 한자 혼입 감지 후 현재 답변 스트림 중단
         self.text, self.image = text, image
         self.trace: list[dict] = []
         self.sources: list[dict] = []
@@ -97,12 +98,19 @@ def _stage(ctx: Ctx, stage: str) -> None:
 
 
 def _delta(ctx: Ctx, piece: str) -> None:
+    if ctx.suppress_stream:
+        return
+    if ai.contains_han(piece):
+        _reset(ctx)
+        ctx.suppress_stream = True
+        return
     ctx.streamed = True
     _emit(ctx, {"delta": piece})
 
 
 def _reset(ctx: Ctx) -> None:
     """이미 보낸 글자를 화면에서 지우게 한다 (그 답을 쓰지 않게 된 경우)."""
+    ctx.suppress_stream = False
     if ctx.streamed:
         ctx.streamed = False
         _emit(ctx, {"reset": True})
@@ -318,6 +326,7 @@ def _system_prompt(c: dict, *, image_attached: bool = False) -> str:
 {c.get('persona') or '친절하고 간결하게 답한다.'}
 
 [규칙]
+0. 모든 고객용 문장은 자연스러운 한국어로만 작성한다. 한자나 중국어·일본어 문자를 쓰지 않는다. 업체명·제품명은 제공된 표기를 유지하고, 그 외 외국어는 꼭 필요한 고유명사만 허용한다.
 1. 인사, 잡담, 일반 지식 질문에는 도구 없이 바로 답한다. 업체 정보가 필요하지 않은 질문에 매뉴얼 검색을 하지 않는다.
 2. 이 업체의 제품, 서비스, 사용법, 오류, 정책, 가격, 운영 정보가 질문의 핵심이면 search_manual을 호출하고 검색 근거에 맞춰 답한다. 검색 결과에 없는 사실은 추측하지 않는다.
 3. 검색 결과가 없거나 질문에 답할 근거가 부족하면 다음 안내를 사용한다: "{c.get('fallback_message') or '상담원 확인이 필요합니다.'}"
@@ -418,6 +427,40 @@ def _llm_run(ctx: Ctx, history: list[dict]) -> str:
     return msg.get("content") or ""
 
 
+def _repair_han_output(ctx: Ctx, content: str) -> str:
+    """Rewrite rare mixed-script model output before returning it to the customer."""
+    if not ai.contains_han(content):
+        return content
+    _reset(ctx)
+    ctx.suppress_stream = False
+    fallback = "답변을 한국어로 정리하지 못했어요. 질문을 조금 바꿔서 다시 말씀해 주세요."
+
+    def use_fallback() -> str:
+        ctx.suppress_stream = False
+        _stream_whole(ctx, fallback)
+        return fallback
+
+    messages = [
+        {"role": "system", "content": (
+            "너는 한국어 문장 교정기다. 입력된 상담 답변의 뜻과 사실을 그대로 유지하면서 "
+            "자연스러운 한국어로 다시 쓴다. 한자, 중국어, 일본어 문자는 절대 쓰지 않는다. "
+            "새로운 정보나 인사말을 덧붙이지 말고 교정된 답변만 출력한다."
+        )},
+        {"role": "user", "content": content},
+    ]
+    try:
+        repaired = ai.chat(messages, company_id=ctx.company["id"], tool_tag="korean-output-repair",
+                           on_text=None if ctx.on_event is None else (lambda p: _delta(ctx, p)))
+        text = (repaired.get("content") or "").strip()
+    except ai.AIError:
+        _reset(ctx)
+        return use_fallback()
+    if ai.contains_han(text):
+        _reset(ctx)
+        return use_fallback()
+    return text or use_fallback()
+
+
 # ============================================================ 진입점
 
 def respond(company: dict, customer: dict, conv_id: int | None, text: str, image: Path | None,
@@ -466,6 +509,7 @@ def _respond(company: dict, customer: dict, conv_id: int | None, text: str, imag
             ctx.pending_question = _pending_from_history(history)
         try:
             content = _llm_run(ctx, llm_history)
+            content = _repair_han_output(ctx, content)
         except ai.AIError as e:
             audit.log("agent.llm", user=customer, target=f"company:{company['id']}", result="fail", detail=str(e))
             if config.get()["model_profile"] == "runpod":

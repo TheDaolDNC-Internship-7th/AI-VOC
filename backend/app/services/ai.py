@@ -26,6 +26,11 @@ class AIError(RuntimeError):
     pass
 
 
+def contains_han(text: str) -> bool:
+    """Return whether user-facing text contains CJK ideographs (Han characters)."""
+    return bool(re.search(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]", text or ""))
+
+
 def cfg() -> dict:
     return config.get()["ai"]
 
