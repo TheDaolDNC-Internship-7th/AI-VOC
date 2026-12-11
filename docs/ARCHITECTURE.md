@@ -161,6 +161,7 @@ fake_mode: false                   # true면 모든 역할을 규칙 기반 가�
 - **OCR도 Pod에서 (2026-12-11):** runpod 프로필이면 `extractors/ocr.py`가 OCR할 페이지 PNG를 `{RUNPOD_BASE_URL}/ocr`에 같은 토큰으로 보낸다. 응답 `{"lines": [[글자, 점수, 상자 좌표], …]}`를 로컬 결과와 같은 규칙(점수 0.25 미만 제외, 표·그림 영역 제외, 위→아래 정렬)으로 합친다. 엔진 설정(PP-OCRv5, 방향 분류기 끔)은 `extractors/ppocr.py` 하나를 로컬과 Pod가 같이 쓴다.
   - Pod 구성: `infra/runpod/ocr_server.py`(+`ppocr.py`)를 `/workspace/voc/`에 두고 127.0.0.1:8001로 띄운다. 외부 포트는 열지 않고 기존 8000번 게이트웨이가 인증한 `/v1/ocr`만 넘긴다. 검출·인식 모델이 모두 CUDA일 때만 시작(onnxruntime-gpu). **게이트웨이·`start.sh`·`start-ocr.sh`는 Pod에만 있고 저장소에는 없다** (남은 과제).
   - PDF 추출은 쪽마다 OCR·비전 호출 시간을 로그로 남긴다(`PDF doc= page= profile= ocr_s= vision_s= total_s=`).
+- runpod 프로필도 `config.yaml`의 `ai.extra_body`(`reasoning_effort: none`, 생각 끄기)를 그대로 쓴다 — Pod도 Ollama. 처음엔 빈 값으로 덮어써 상담 호출이 생각 모드로 돌았음 (2026-12-11 수정).
 - runpod 프로필에서는 LLM 오류 시 규칙 기반 대체(`_fake_plan`)를 하지 않고 503으로 알린다(고객·비회원·종합 테스트 동일). 고객 상담은 방금 저장한 질문·첨부·제목을 되돌려, 답 없는 질문이 다음 문맥에 섞이지 않게 한다. local 프로필은 기존처럼 규칙 기반으로 대체.
 - 아래 `model_servers` 역할별 서버 구조는 목표 설계로 남겨 둔다(아직 역할 분리 전).
 - `model_servers`에 서버를 하나 추가하고, 원하는 역할의 `server`를 바꾸면 된다. 코드는 바꾸지 않는다.

@@ -35,8 +35,7 @@ def get() -> dict:
             mode="openai", base_url=setting("RUNPOD_BASE_URL"), api_key=setting("RUNPOD_API_KEY"),
             chat_model=setting("RUNPOD_CHAT_MODEL"),
             vision_model=setting("RUNPOD_VISION_MODEL") or setting("RUNPOD_CHAT_MODEL"),
-            extra_body={},
-        )
+        )  # extra_body(생각 끄기 reasoning_effort: none)는 config.yaml 값을 그대로 쓴다 — Pod도 Ollama
         cfg["embedding"]["mode"] = "openai"
         return cfg
     if profile != "local":
