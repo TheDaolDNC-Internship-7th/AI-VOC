@@ -163,24 +163,31 @@ DB·백엔드·프런트는 그대로 각자 PC에서 실행하고, 모델만 �
 | 형식 | 처리 |
 |---|---|
 | TXT · MD | 그대로 읽음 (UTF-8, CP949) |
-| PDF | PyMuPDF로 글자를 읽음. 표는 표 청크, 그림은 이미지 모델 설명을 붙인 이미지 청크로 따로 저장 |
-| **스캔 PDF** | 글자가 없거나 깨진 페이지만 한국어 OCR(RapidOCR PP-OCRv5)로 읽음. 로컬은 CPU로 한 쪽에 1~2초, RunPod 모드는 Pod의 GPU OCR |
+| PDF (**RunPod 모드**) | 쪽마다 비전 모델(Qwen)이 쪽 이미지를 보고 제목·표·목록 구조까지 마크다운으로 옮김. 글자가 있는 쪽은 PDF 글자를 함께 줘 글자는 원문 그대로. 앞부분(목차) 기준으로 제목 단계를 맞추고 '장 > 절 > 항' 경로를 붙여 청크로 나눔, 긴 표는 머리글 행을 반복. 그림은 `[그림: 설명]`으로 본문에 들어가고, 그 청크에는 쪽 이미지가 붙어 상담 답변 근거에 그림으로 보임. 한 쪽에 약 5초(4쪽 동시) |
+| 스캔 PDF (**RunPod 모드**) | 쪽 이미지만 비전 모델에 주고, 같은 쪽 OCR 결과에 없는 단어를 **'검토 N건'**으로 표시 → 지식 화면에서 원본 쪽 이미지와 비교해 고침(고친 단어만 다시 색인, 비전 모델은 다시 부르지 않음) |
+| PDF (로컬 모드) | PyMuPDF로 글자를 읽음. 표는 표 청크, 그림은 이미지 모델 설명을 붙인 이미지 청크로 따로 저장 |
+| 스캔 PDF (로컬 모드) | 글자가 없거나 깨진 페이지만 한국어 OCR(RapidOCR PP-OCRv5)로 읽음. CPU로 한 쪽에 1~2초 |
 | HWP · HWPX | LibreOffice로 PDF로 바꾼 뒤 PDF와 같이 처리 (LibreOffice 설치 필요) |
 | 이미지 | 업체가 쓴 설명·태그(+이미지 모델 자동 설명)로 검색 |
 
 - **OCR 모델은 처음 OCR할 때 인터넷에서 자동으로 받습니다** (약 18MB, `backend/.venv` 안에 저장). 미리 받아 두려면 `cd backend` 후 `uv run python -c "from app.services.extractors.ppocr import engine; engine()"`. `.venv`를 지우고 다시 만들면 다시 받습니다.
-- OCR 설정(켜기·해상도)은 `config.yaml`의 `pdf_ocr`.
-- 등록은 백그라운드에서 진행되며, 목록의 상태가 `처리 중` → `검색 가능`/오류로 바뀝니다.
+- OCR 설정(켜기·해상도)은 `config.yaml`의 `pdf_ocr`. 비전 모델 등록은 `pdf_vlm` (`enabled: auto` = RunPod 모드에서만, 동시 쪽 수 `workers`, 해상도 `dpi`).
+- 비전 모델로 옮긴 결과는 `data/uploads/kb/{업체}/extracted/{문서}_vlm.json`에 저장됩니다. `app.reindex`는 이 파일로 청크만 다시 만듭니다. 처음부터 다시 옮기려면 문서를 지우고 다시 올리세요.
+- 등록은 백그라운드에서 진행되며, 목록의 상태가 `처리 중`(RunPod 모드는 `12/53쪽`처럼 진행 표시) → `검색 가능`/오류로 바뀝니다.
 - **PC가 느리면** `config.yaml`의 `pdf_images.caption: false`로 PDF 그림 설명(비전 모델 호출)을 끄세요. 그림이 많은 PDF에서 가장 오래 걸리는 단계입니다. 그림 청크는 "PDF 안의 이미지"로만 등록되고, '청크 보기'에서 메모를 달 수 있습니다.
 
-### 등록한 지식 주고받기 (느린 PC용)
-빠른 PC에서 등록한 매뉴얼을 OCR·그림 설명·임베딩 없이 그대로 넘겨받습니다. **업체 하나의 지식 문서·청크·파일만** 옮기고, 대화·예약·계정·로그는 건드리지 않습니다.
+### 등록한 업체·지식 주고받기 (팀원에게 그대로 복사)
+한 사람이 등록한 업체와 매뉴얼을 OCR·비전 모델·임베딩 없이 그대로 넘겨받습니다. **업체 설정·업체 담당자 계정·지식 문서·청크·파일(쪽 이미지·검토 목록 포함)**을 옮기고, 대화·예약·고객 계정·로그는 건드리지 않습니다.
 ```bash
 cd backend
-# 보내는 쪽: backend/data/exports/kb_company1_날짜.zip 생성
+# 보내는 쪽: 모든 업체 → backend/data/exports/kb_all_날짜.zip
+uv run python -m app.kb_export --all
+# 업체 하나만: backend/data/exports/kb_company1_날짜.zip
 uv run python -m app.kb_export --company "무심사"
-# 받는 쪽: 같은 이름의 업체로 추가 (같은 제목 문서는 건너뜀, 바꾸려면 --replace)
-uv run python -m app.kb_import kb_company1_20261209-1500.zip
+# 받는 쪽: 없는 업체는 설정 그대로 새로 만들고, 있는 업체에는 없는 문서만 추가 (같은 제목 문서는 건너뜀)
+uv run python -m app.kb_import kb_all_20261211-1500.zip
+# 보내는 쪽과 똑같이 맞추기: 같은 제목 문서를 바꿔 넣고, 이미 있는 업체의 설정(인사 메시지·말투·도구 등)도 덮어씀
+uv run python -m app.kb_import kb_all_20261211-1500.zip --replace
 ```
 - 양쪽 `config.yaml`의 `embedding`(mode·model·dim)이 같아야 합니다. 다르면 가져오지 않습니다.
 - 업체는 이름으로 찾습니다. 다른 업체로 넣으려면 `--company`. 받는 쪽 백엔드가 켜져 있어도 됩니다.
