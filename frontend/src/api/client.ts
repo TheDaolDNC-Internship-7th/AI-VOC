@@ -43,11 +43,14 @@ export interface StreamEvent {
 
 /** POST 후 NDJSON 응답을 한 줄씩 읽어 onEvent 로 넘기고, 마지막 줄의 message 를 돌려준다.
  *  스트림을 시작하기 전 오류(400·403·429 등)와 마지막 줄의 error 는 ApiError 로 던진다. */
-async function postStream<T>(url: string, body: FormData, onEvent: (ev: StreamEvent) => void, signal?: AbortSignal): Promise<T> {
+async function postStream<T>(url: string, body: FormData | unknown, onEvent: (ev: StreamEvent) => void, signal?: AbortSignal): Promise<T> {
   const headers: Record<string, string> = {}
   const u = getUser()
   if (u) headers['X-User-Id'] = String(u.id)
-  const res = await fetch(url + (url.includes('?') ? '&' : '?') + 'stream=1', { method: 'POST', headers, body, signal })
+  let payload: BodyInit
+  if (body instanceof FormData) payload = body
+  else { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body ?? {}) }
+  const res = await fetch(url + (url.includes('?') ? '&' : '?') + 'stream=1', { method: 'POST', headers, body: payload, signal })
   if (!res.ok || !res.body) {
     let msg = `요청 실패 (${res.status})`
     try { const j = await res.json(); if (j.detail) msg = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail) } catch { /* 본문 없음 */ }
