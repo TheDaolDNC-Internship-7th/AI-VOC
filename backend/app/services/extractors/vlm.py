@@ -117,8 +117,20 @@ def save_result(doc: dict, result: dict) -> None:
     path.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
 
 
+def _open_items(result: dict):
+    """아직 결정하지 않은 검토 단어 (쪽, 단어). 표 머리글에만 있는 단어는 예전 결과에 들어 있어도 뺀다."""
+    for p in result["pages"]:
+        body = None
+        for s in p.get("suspects", []):
+            if s["status"] != "pending":
+                continue
+            body = _review_body(p.get("md", "")) if body is None else body
+            if s["word"] in body:
+                yield p, s, body
+
+
 def pending_reviews(result: dict) -> int:
-    return sum(s["status"] == "pending" for p in result["pages"] for s in p.get("suspects", []))
+    return sum(1 for _ in _open_items(result))
 
 
 # ---------------------------------------------------------------- ① 쪽 → 마크다운
@@ -145,10 +157,45 @@ def _ask(prompt: str, png: Path, company_id: int, temperature: float = 0) -> tup
     return text, msg.get("finish_reason")
 
 
+_TABLE_SEP = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$")
+
+
+def _review_body(md: str) -> str:
+    """검토 대조에 쓰는 본문. 그림·아이콘 설명(모델이 지어 쓴 문장)과 표 머리글 줄(모델이 붙인 '항목'·'내용' 같은
+    범주 이름 — 원본에 없는 경우가 많음)은 뺀다."""
+    lines = re.sub(r"\[(?:그림|아이콘)[^\]]*\]", " ", md).splitlines()
+    keep = []
+    for i, ln in enumerate(lines):
+        if _TABLE_SEP.match(ln):
+            continue
+        if ln.lstrip().startswith("|") and i + 1 < len(lines) and _TABLE_SEP.match(lines[i + 1]):
+            continue                                        # 머리글 줄 (바로 아래가 |---|)
+        keep.append(ln)
+    return "\n".join(keep)
+
+
+def _plain(text: str) -> str:
+    """사람이 읽을 문장으로: 마크다운 표·제목·굵게 기호를 지운다."""
+    text = re.sub(r"<br\s*/?>", " ", text)
+    text = re.sub(r"\s*\|\s*", " · ", text).strip(" ·")
+    text = re.sub(r"^#+\s*|\*\*|__|^[-*]\s+", "", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def context_of(body: str, word: str, width: int = 50) -> str:
+    """단어가 든 줄에서 단어 앞뒤 width 자만 (긴 표 줄은 단어가 잘려 안 보이는 일이 있었다)."""
+    line = next((ln for ln in body.splitlines() if word in ln), "")
+    text = _plain(line)
+    at = text.find(word)
+    if at < 0:
+        return text[:width * 2]
+    start, end = max(0, at - width), min(len(text), at + len(word) + width)
+    return ("…" if start else "") + text[start:end] + ("…" if end < len(text) else "")
+
+
 def suspects(md: str, ocr_text: str) -> list[dict]:
-    """옮긴 결과의 단어 중 같은 쪽 OCR에 없는 것. 실험에서 실제 오류를 모두 잡았다 (표시된 단어의 약 절반은 OCR 쪽 오류).
-    그림·아이콘 설명은 모델이 지어 쓴 문장이라 대조하지 않는다."""
-    body = re.sub(r"\[(?:그림|아이콘)[^\]]*\]", " ", md)
+    """옮긴 결과의 단어 중 같은 쪽 OCR에 없는 것. 실험에서 실제 오류를 모두 잡았다 (표시된 단어의 약 절반은 OCR 쪽 오류)."""
+    body = _review_body(md)
     ocr_flat = re.sub(r"\s+", "", unicodedata.normalize("NFKC", ocr_text))
     ocr_words = sorted(set(_HANGUL_WORD.findall(ocr_text)))
     out, seen = [], set()
@@ -158,8 +205,8 @@ def suspects(md: str, ocr_text: str) -> list[dict]:
                 continue
             seen.add(word)
             near = difflib.get_close_matches(word, ocr_words, n=1, cutoff=0.4)
-            context = next((ln.strip()[:120] for ln in body.splitlines() if word in ln), "")
-            out.append({"word": word, "ocr": near[0] if near else "", "context": context, "status": "pending"})
+            out.append({"word": word, "ocr": near[0] if near else "", "context": context_of(body, word),
+                        "status": "pending"})
     return out
 
 
@@ -430,14 +477,37 @@ def apply_review(doc: dict, decisions: list[dict]) -> int:
                 s.update(status="fixed", fix=fix)
             else:
                 s["status"] = "kept"
+            s.pop("draft", None)
+            s.pop("seen", None)
     save_result(doc, result)
     return pending_reviews(result)
 
 
+def save_draft(doc: dict, items: list[dict]) -> int:
+    """검토 중간 저장: 고쳐 쓴 값(draft)과 본 쪽(seen)만 기록한다. 마크다운·청크는 바꾸지 않는다.
+    items: [{page, word, fix, seen}]. 저장한 건수를 돌려준다."""
+    result = load_result(doc)
+    if result is None:
+        raise ValueError("이 문서는 비전 모델로 등록한 결과가 없습니다.")
+    want = {(int(i.get("page", 0)), str(i.get("word") or "")): i for i in items}
+    n = 0
+    for p in result["pages"]:
+        for s in p.get("suspects", []):
+            i = want.get((p["page"], s["word"]))
+            if i is None or s["status"] != "pending":
+                continue
+            s["draft"] = str(i.get("fix") or "")
+            s["seen"] = bool(i.get("seen"))
+            n += 1
+    save_result(doc, result)
+    return n
+
+
 def review_list(doc: dict) -> list[dict]:
     result = load_result(doc) or {"pages": []}
-    return [{"page": p["page"], "image": p.get("image"), **s}
-            for p in result["pages"] for s in p.get("suspects", []) if s["status"] == "pending"]
+    return [{**s, "page": p["page"], "image": p.get("image"), "context": context_of(body, s["word"]),
+             "draft": s.get("draft", ""), "seen": bool(s.get("seen"))}
+            for p, s, body in _open_items(result)]
 
 
 def stored_files(doc: dict) -> list[str]:
