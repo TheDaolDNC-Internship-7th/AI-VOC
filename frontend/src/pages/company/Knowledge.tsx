@@ -40,6 +40,10 @@ export default function Knowledge() {
     if (!confirm(`'${d.title}' 을(를) 삭제할까요? 검색 데이터도 함께 지워집니다.`)) return
     await api.del(`/api/company/knowledge/${d.id}`); toast('삭제했습니다.'); load()
   }
+  // 등록 실패(임베딩 서버 일시 오류 등) 문서를 올린 파일 그대로 다시 처리. 비전 모델 결과가 있으면 재사용한다.
+  const reindex = async (d: Doc) => {
+    await api.post(`/api/company/knowledge/${d.id}/reindex`); toast(`'${d.title}' 을(를) 다시 색인합니다.`); load()
+  }
 
   return (
     <>
@@ -68,6 +72,7 @@ export default function Knowledge() {
                   <td><div className="row" style={{ justifyContent: 'center' }}>
                     <button className="btn sm" disabled={d.status === 'processing'} onClick={() => setViewing(d)}>청크 보기</button>
                     {d.review_count > 0 && d.status === 'ready' && <button className="btn sm" title="스캔 쪽에서 모델 결과와 OCR이 다른 단어" onClick={() => setReviewing(d)}>검토 {d.review_count}건</button>}
+                    {d.status === 'error' && <button className="btn sm" title="올린 파일 그대로 다시 처리합니다 (비전 모델 결과가 있으면 재사용)" onClick={() => reindex(d)}>다시 색인</button>}
                     {d.kind === 'image' && <button className="btn sm" onClick={() => setEditing(d)}>설명 수정</button>}
                     <button className="btn sm danger" onClick={() => remove(d)}>삭제</button>
                   </div></td>

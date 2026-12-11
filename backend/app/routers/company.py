@@ -210,6 +210,23 @@ def doc_chunks(doc_id: int, u: dict = Depends(manager)):
     return [{**r, "meta": db.jload(r["meta"], {})} for r in rows]
 
 
+@router.post("/knowledge/{doc_id}/reindex")
+def reindex_doc(doc_id: int, background: BackgroundTasks, u: dict = Depends(manager)):
+    """등록 실패(예: 임베딩 서버 일시 오류)한 문서를 올린 파일 그대로 다시 처리한다.
+
+    비전 모델 결과가 저장돼 있으면 그것을 다시 쓰므로 Qwen 을 다시 부르지 않고 청크·임베딩만 새로 만든다.
+    """
+    d = _my_doc(doc_id, u)
+    if d["status"] == "processing":
+        raise HTTPException(409, "이미 처리 중인 문서입니다.")
+    if not d["stored_path"] or not (config.upload_dir() / d["stored_path"]).is_file():
+        raise HTTPException(400, "원본 파일이 없어 다시 색인할 수 없습니다. 삭제 후 다시 올리세요.")
+    db.update("knowledge_docs", doc_id, {"status": "processing", "error": None, "progress": None})
+    audit.log("knowledge.reindex", user=u, target=f"doc:{doc_id}")
+    background.add_task(_ingest_job, doc_id, u, False, time.perf_counter())
+    return db.one("SELECT * FROM knowledge_docs WHERE id = ?", (doc_id,))
+
+
 class ReviewDecision(BaseModel):
     page: int
     word: str
