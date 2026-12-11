@@ -3,8 +3,9 @@ import { api } from '../../api/client'
 import { Badge, Modal, PageHead, Tabs, useToast } from '../../components/ui'
 import { ymd } from '../../lib/format'
 
-interface Doc { id: number; title: string; kind: 'text' | 'pdf' | 'image'; filename: string | null; file_url: string | null; image_caption: string | null; tags: string | null; status: string; chunk_count: number; error: string | null; created_at: string }
+interface Doc { id: number; title: string; kind: 'text' | 'pdf' | 'image'; filename: string | null; file_url: string | null; image_caption: string | null; tags: string | null; status: string; chunk_count: number; error: string | null; created_at: string; progress: string | null; review_count: number }
 interface Chunk { id: number; seq: number; chunk_type: 'text' | 'table' | 'image'; text: string; meta: { type?: string; page?: number; section?: string; image?: string; caption?: string; note?: string; tags?: string } }
+interface ReviewItem { page: number; image: string | null; word: string; ocr: string; context: string }
 interface Hit { doc_title: string; score: number; vector: number; keyword: number; text: string; meta: Chunk['meta'] }
 
 const KIND: Record<string, [string, string]> = { text: ['텍스트', 'blue'], pdf: ['PDF/HWP', ''], image: ['이미지', 'warn'] }
@@ -13,6 +14,7 @@ export default function Knowledge() {
   const [docs, setDocs] = useState<Doc[]>([])
   const [viewing, setViewing] = useState<Doc | null>(null)
   const [editing, setEditing] = useState<Doc | null>(null)
+  const [reviewing, setReviewing] = useState<Doc | null>(null)
   const toast = useToast()
   const prev = useRef<Map<number, string>>(new Map())
   const load = () => api.get<Doc[]>('/api/company/knowledge').then((rows) => {
@@ -61,10 +63,11 @@ export default function Knowledge() {
                   </td>
                   <td className="num">{d.chunk_count}</td><td className="nowrap">{ymd(d.created_at)}</td>
                   <td>{d.status === 'ready' ? <Badge tone="ok">검색 가능</Badge>
-                    : d.status === 'processing' ? <Badge tone="warn">처리 중…</Badge>
+                    : d.status === 'processing' ? <Badge tone="warn">처리 중{d.progress ? ` · ${d.progress}` : '…'}</Badge>
                     : <Badge tone="err">{d.error ?? '오류'}</Badge>}</td>
                   <td><div className="row" style={{ justifyContent: 'center' }}>
                     <button className="btn sm" disabled={d.status === 'processing'} onClick={() => setViewing(d)}>청크 보기</button>
+                    {d.review_count > 0 && d.status === 'ready' && <button className="btn sm" title="스캔 쪽에서 모델 결과와 OCR이 다른 단어" onClick={() => setReviewing(d)}>검토 {d.review_count}건</button>}
                     {d.kind === 'image' && <button className="btn sm" onClick={() => setEditing(d)}>설명 수정</button>}
                     <button className="btn sm danger" onClick={() => remove(d)}>삭제</button>
                   </div></td>
@@ -78,6 +81,7 @@ export default function Knowledge() {
         <Upload onDone={load} />
       </div>
       {viewing && <ChunksModal doc={viewing} onClose={() => setViewing(null)} />}
+      {reviewing && <ReviewModal doc={reviewing} onClose={() => setReviewing(null)} onSaved={() => { setReviewing(null); load() }} />}
       {editing && <CaptionModal doc={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load() }} />}
     </>
   )
@@ -138,7 +142,7 @@ function Upload({ onDone }: { onDone: () => void }) {
         <button className="btn primary" disabled={busy} onClick={submit}>{busy ? '처리 중…' : '등록 (청크·임베딩)'}</button>
       </div>
       <div className="notice mt-16" style={{ marginBottom: 0 }}>
-        <b>추출 안내</b> — PDF는 내장된 글자를 읽고, 스캔본처럼 글자가 없거나 깨진 페이지는 OCR로 읽습니다(한 쪽에 몇 초). OCR은 글자를 가끔 잘못 읽으니 '청크 보기'에서 결과를 확인하세요. PDF 안의 표와 그림은 별도 청크로 나누며, 그림 메모는 청크 보기에서 추가할 수 있습니다.
+        <b>추출 안내</b> — PDF는 쪽마다 비전 모델이 표·제목 구조까지 읽어 정리합니다(RunPod 사용 시, 한 쪽에 약 5초). 스캔된 쪽은 글자 인식(OCR) 결과와 다른 단어를 '검토' 목록으로 보여 주니 원본과 비교해 확인하세요. 로컬 모델에서는 내장 글자를 읽고 글자가 없거나 깨진 쪽만 OCR로 읽습니다. 그림 메모는 '청크 보기'에서 추가할 수 있습니다.
       </div>
     </div>
   )
@@ -200,6 +204,60 @@ function ChunksModal({ doc, onClose }: { doc: Doc; onClose: () => void }) {
           {c.text}
         </div>
       ))}
+    </Modal>
+  )
+}
+
+function ReviewModal({ doc, onClose, onSaved }: { doc: Doc; onClose: () => void; onSaved: () => void }) {
+  const [items, setItems] = useState<ReviewItem[] | null>(null)
+  const [fix, setFix] = useState<Record<string, string>>({})     // key = 쪽:단어, 값이 비어 있으면 '맞음'
+  const [page, setPage] = useState<number | null>(null)
+  const [busy, setBusy] = useState(false)
+  const toast = useToast()
+  useEffect(() => {
+    api.get<ReviewItem[]>(`/api/company/knowledge/${doc.id}/review`).then((rows) => { setItems(rows); setPage(rows[0]?.page ?? null) })
+  }, [doc.id])
+  const key = (r: ReviewItem) => `${r.page}:${r.word}`
+  const pages = [...new Set((items ?? []).map((r) => r.page))]
+  const shown = (items ?? []).filter((r) => r.page === page)
+  const image = shown.find((r) => r.image)?.image
+  const save = async () => {
+    setBusy(true)
+    try {
+      const decisions = (items ?? []).map((r) => ({ page: r.page, word: r.word, fix: (fix[key(r)] ?? '').trim() }))
+      const res = await api.post<{ reindexing: boolean }>(`/api/company/knowledge/${doc.id}/review`, { decisions })
+      toast(res.reindexing ? '고친 단어를 반영해 다시 색인하고 있습니다.' : '검토를 마쳤습니다.')
+      onSaved()
+    } catch (e) { toast((e as Error).message, true) } finally { setBusy(false) }
+  }
+  return (
+    <Modal title={`검토 — ${doc.title}`} onClose={onClose} width={1000}>
+      <p className="small muted" style={{ marginTop: 0 }}>스캔된 쪽에서 비전 모델이 옮긴 단어 중 글자 인식(OCR) 결과에 없는 단어입니다. 원본 쪽 이미지와 비교해 틀린 단어만 고쳐 쓰세요. 비워 두면 '맞음'으로 처리합니다. 표시된 단어의 절반 가까이는 OCR 쪽 오류라 그대로 두면 됩니다.</p>
+      {!items ? <div className="empty">불러오는 중…</div> : !items.length ? <div className="empty">검토할 단어가 없습니다.</div> : <>
+        <div className="row" style={{ flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
+          {pages.map((p) => <button key={p} className={`btn sm${p === page ? ' primary' : ''}`} onClick={() => setPage(p)}>
+            {p}쪽 ({items.filter((r) => r.page === p).length})</button>)}
+        </div>
+        <div className="row" style={{ alignItems: 'flex-start', gap: 16 }}>
+          {image && <a href={`/api/files/${image}`} target="_blank" rel="noreferrer" style={{ flex: '0 0 46%' }}>
+            <img src={`/api/files/${image}`} alt={`${page}쪽 원본`} style={{ width: '100%', border: '1px solid var(--border)', borderRadius: 6 }} /></a>}
+          <div className="stack" style={{ flex: 1, gap: 8 }}>
+            {shown.map((r) => (
+              <div className="chunk" key={key(r)} style={{ whiteSpace: 'normal' }}>
+                <div className="ch"><b>{r.word}</b>{r.ocr && <Badge tone="outline">OCR: {r.ocr}</Badge>}</div>
+                {r.context && <div className="small muted" style={{ marginBottom: 6 }}>{r.context}</div>}
+                <div className="row">
+                  <input className="input" style={{ flex: 1 }} placeholder="맞으면 비워 두세요 · 틀리면 원본대로 고쳐 쓰기" value={fix[key(r)] ?? ''}
+                    onChange={(e) => setFix((cur) => ({ ...cur, [key(r)]: e.target.value }))} />
+                  {r.ocr && <button className="btn sm" onClick={() => setFix((cur) => ({ ...cur, [key(r)]: r.ocr }))}>OCR 값 쓰기</button>}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="row mt-16"><span className="small muted">고친 단어 {Object.values(fix).filter((v) => v.trim()).length}개 · 전체 {items.length}개</span><span className="spacer" />
+          <button className="btn primary" disabled={busy} onClick={save}>{busy ? '저장 중…' : '검토 완료 (고친 단어 반영·재색인)'}</button></div>
+      </>}
     </Modal>
   )
 }

@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 from .base import ExtractedItem
-from .pdf import extract_pdf
+from .vlm import extract_pdf_auto
 
 
 def _soffice() -> str | None:
@@ -22,7 +22,7 @@ def _soffice() -> str | None:
 
 
 def extract_hwp(path: Path, doc: dict) -> list[ExtractedItem]:
-    """LibreOffice로 HWP/HWPX를 임시 PDF로 변환하고 PDF 공통 추출기를 재사용한다."""
+    """LibreOffice로 HWP/HWPX를 임시 PDF로 변환하고 PDF 추출기(비전 모델 또는 기존 방식)를 재사용한다."""
     soffice = _soffice()
     if not soffice:
         raise RuntimeError("HWP/HWPX 변환에는 LibreOffice가 필요합니다. 설치 후 다시 등록하세요.")
@@ -38,4 +38,4 @@ def extract_hwp(path: Path, doc: dict) -> list[ExtractedItem]:
         if result.returncode != 0 or not converted.is_file():
             detail = (result.stderr or result.stdout or "변환 결과가 없습니다.").strip()
             raise RuntimeError(f"HWP를 PDF로 변환하지 못했습니다: {detail[:240]}")
-        return extract_pdf(converted, doc)
+        return extract_pdf_auto(converted, doc)

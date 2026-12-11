@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from .. import config, db
 from ..deps import role
 from ..services import agent, ai, audit, rag, streaming
+from ..services.extractors import vlm
 
 router = APIRouter(prefix="/api/company", tags=["company"])
 manager = role("company")
@@ -111,7 +112,7 @@ def _ingest_job(doc_id: int, u: dict, auto_caption: bool, t0: float) -> None:
             audit.log("knowledge.upload", user=u, target=f"doc:{doc_id}", result="fail",
                       detail="처리 중에 삭제되어 중단")
             return
-        db.update("knowledge_docs", doc_id, {"status": "error", "error": str(e)[:300]})
+        db.update("knowledge_docs", doc_id, {"status": "error", "error": str(e)[:300], "progress": None})
         audit.log("knowledge.upload", user=u, target=f"doc:{doc_id}", result="fail", detail=str(e),
                   latency_ms=int((time.perf_counter() - t0) * 1000))
         return
@@ -199,6 +200,61 @@ def doc_chunks(doc_id: int, u: dict = Depends(manager)):
     rows = db.all("SELECT id, seq, text, meta, chunk_type FROM knowledge_chunks WHERE doc_id = ? AND company_id = ? ORDER BY seq",
                   (doc_id, c["id"]))
     return [{**r, "meta": db.jload(r["meta"], {})} for r in rows]
+
+
+class ReviewDecision(BaseModel):
+    page: int
+    word: str
+    fix: str = ""          # 비우면 '맞음(그대로 둠)'
+
+
+class ReviewIn(BaseModel):
+    decisions: list[ReviewDecision]
+
+
+def _my_doc(doc_id: int, u: dict) -> dict:
+    d = db.one("SELECT * FROM knowledge_docs WHERE id = ? AND company_id = ?", (doc_id, my_company(u)["id"]))
+    if not d:
+        raise HTTPException(404, "문서 없음")
+    return d
+
+
+@router.get("/knowledge/{doc_id}/review")
+def review_items(doc_id: int, u: dict = Depends(manager)):
+    """스캔 쪽에서 비전 모델 결과와 OCR이 다른 단어 (사람이 원본 쪽 이미지와 비교해 확인)."""
+    return vlm.review_list(_my_doc(doc_id, u))
+
+
+def _review_job(doc_id: int, u: dict, fixed: int, t0: float) -> None:
+    try:
+        n = rag.ingest(doc_id)
+    except Exception as e:  # noqa: BLE001
+        if db.one("SELECT id FROM knowledge_docs WHERE id = ?", (doc_id,)):
+            db.update("knowledge_docs", doc_id, {"status": "error", "error": str(e)[:300], "progress": None})
+        audit.log("knowledge.review", user=u, target=f"doc:{doc_id}", result="fail", detail=str(e))
+        return
+    audit.log("knowledge.review", user=u, target=f"doc:{doc_id}", detail=f"수정 {fixed}건, 청크 {n}개",
+              latency_ms=int((time.perf_counter() - t0) * 1000))
+
+
+@router.post("/knowledge/{doc_id}/review")
+def review_apply(doc_id: int, body: ReviewIn, background: BackgroundTasks, u: dict = Depends(manager)):
+    """검토 결과를 쪽 마크다운에 반영하고 청크·임베딩을 다시 만든다 (비전 모델은 다시 부르지 않음)."""
+    d = _my_doc(doc_id, u)
+    if d["status"] == "processing":
+        raise HTTPException(409, "처리 중인 문서입니다. 끝난 뒤 다시 시도하세요.")
+    try:
+        left = vlm.apply_review(d, [x.model_dump() for x in body.decisions])
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    fixed = sum(bool(x.fix.strip()) and x.fix.strip() != x.word for x in body.decisions)
+    db.update("knowledge_docs", doc_id, {"review_count": left})
+    if fixed:       # 글자가 바뀐 경우에만 다시 색인
+        db.update("knowledge_docs", doc_id, {"status": "processing", "progress": "청크·임베딩 중"})
+        background.add_task(_review_job, doc_id, u, fixed, time.perf_counter())
+    else:
+        audit.log("knowledge.review", user=u, target=f"doc:{doc_id}", detail=f"확인 {len(body.decisions)}건 (수정 없음)")
+    return {"review_count": left, "reindexing": bool(fixed)}
 
 
 @router.delete("/knowledge/{doc_id}")
