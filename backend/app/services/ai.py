@@ -7,13 +7,14 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import math
 import mimetypes
 import re
 import time
 import zlib
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 
@@ -51,14 +52,25 @@ def models_info() -> list[dict]:
 # ---------------------------------------------------------------- chat (tool calling)
 
 def chat(messages: list[dict], *, tools: list[dict] | None = None, company_id: int | None = None,
-         tool_tag: str | None = None, model: str | None = None, kind: str = "chat") -> dict:
-    """OpenAI 호환 chat completion 1회. 반환: choices[0].message (dict)."""
+         tool_tag: str | None = None, model: str | None = None, kind: str = "chat",
+         on_text: Callable[[str], None] | None = None) -> dict:
+    """OpenAI 호환 chat completion 1회. 반환: choices[0].message (dict).
+    on_text 를 주면 스트리밍으로 받아 답변 글자 조각을 생기는 대로 넘긴다 (반환 값은 같다)."""
     c = cfg()
     model = model or c["chat_model"]
     body: dict[str, Any] = {"model": model, "messages": messages, "temperature": c.get("temperature", 0.3)}
     if tools:
         body["tools"] = tools
     body.update(c.get("extra_body") or {})
+    if on_text is not None:
+        sent: list[str] = []
+        try:
+            return _chat_stream(c, model, body, messages, company_id, tool_tag, kind,
+                                lambda piece: (sent.append(piece), on_text(piece)))
+        except AIError:
+            if sent:            # 글자를 이미 보냈으면 다시 부르지 않는다 (화면에 같은 답이 두 번 나오지 않게)
+                raise
+            # 서버가 스트리밍을 지원하지 않는 경우 등: 한 번에 받는 방식으로 다시 시도 (실패는 사용량 기록에 남아 있음)
     t0 = time.perf_counter()
     try:
         r = httpx.post(f"{c['base_url'].rstrip('/')}/chat/completions", json=body,
@@ -82,6 +94,71 @@ def chat(messages: list[dict], *, tools: list[dict] | None = None, company_id: i
 
 def strip_think(text: str) -> str:
     return re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
+
+
+def visible_text(raw: str) -> str:
+    """스트리밍 중인 글에서 화면에 보여도 되는 부분. 생각(<think>…</think>) 구간을 빼고,
+    아직 닫히지 않은 <think> 이후와 끝에 걸쳐 있는 태그 조각('<thi' 등)은 보류한다."""
+    text = re.sub(r"<think>.*?</think>", "", raw, flags=re.S)
+    if "<think>" in text:
+        text = text[:text.index("<think>")]
+    for k in range(min(len(text), 6), 0, -1):
+        if "<think>".startswith(text[-k:]):
+            return text[:-k].lstrip()
+    return text.lstrip()
+
+
+def _chat_stream(c: dict, model: str, body: dict, messages: list[dict], company_id: int | None,
+                 tool_tag: str | None, kind: str, on_text: Callable[[str], None]) -> dict:
+    """stream=true 로 받아 OpenAI 형식 message 로 합친다.
+    글자(delta.content)는 이어 붙이며 보여도 되는 새 부분만 on_text 로 넘기고,
+    도구 호출(delta.tool_calls)은 index 별로 조각을 합친다. 사용량은 마지막 usage 줄에서 받는다."""
+    body = {**body, "stream": True, "stream_options": {"include_usage": True}}
+    raw, shown = "", ""
+    calls: dict[int, dict] = {}
+    usage: dict = {}
+    t0 = time.perf_counter()
+    try:
+        with httpx.stream("POST", f"{c['base_url'].rstrip('/')}/chat/completions", json=body,
+                          headers={"Authorization": f"Bearer {c.get('api_key', '')}"},
+                          timeout=c["timeout_s"]) as r:
+            r.raise_for_status()
+            for line in r.iter_lines():
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                chunk = json.loads(data)
+                usage = chunk.get("usage") or usage
+                for choice in chunk.get("choices") or []:
+                    delta = choice.get("delta") or {}
+                    for tc in delta.get("tool_calls") or []:
+                        cur = calls.setdefault(tc.get("index", len(calls)),
+                                               {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+                        cur["id"] = tc.get("id") or cur["id"]
+                        fn = tc.get("function") or {}
+                        cur["function"]["name"] += fn.get("name") or ""
+                        cur["function"]["arguments"] += fn.get("arguments") or ""
+                    if delta.get("content"):
+                        raw += delta["content"]
+                        vis = visible_text(raw)
+                        if len(vis) > len(shown) and vis.startswith(shown):
+                            on_text(vis[len(shown):])
+                            shown = vis
+    except Exception as e:  # noqa: BLE001 — 모든 모델 오류를 사용량·오류 로그에 남긴다
+        audit.usage(model, kind, company_id=company_id, tool=tool_tag, ok=False, error=f"stream: {e}"[:500],
+                    latency_ms=int((time.perf_counter() - t0) * 1000))
+        raise AIError(f"모델 호출 실패 ({model}): {e}") from e
+    content = strip_think(raw)
+    audit.usage(model, kind, company_id=company_id, tool=tool_tag,
+                tokens_in=usage.get("prompt_tokens") or audit.approx_tokens(messages),
+                tokens_out=usage.get("completion_tokens") or audit.approx_tokens(content),
+                latency_ms=int((time.perf_counter() - t0) * 1000))
+    msg: dict[str, Any] = {"role": "assistant", "content": content}
+    if calls:
+        msg["tool_calls"] = [calls[i] for i in sorted(calls)]
+    return msg
 
 
 def image_data_url(path: Path) -> str:

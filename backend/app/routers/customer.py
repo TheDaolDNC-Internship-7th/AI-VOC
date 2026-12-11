@@ -7,13 +7,13 @@ import time
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from .. import config, db
 from ..deps import role
-from ..services import agent, ai, audit
+from ..services import agent, ai, audit, streaming
 
 router = APIRouter(prefix="/api/customer", tags=["customer"])
 customer = role("customer", "company", "admin")  # 상담하는 사람 (이름은 예전 그대로)
@@ -110,7 +110,8 @@ def delete_conversation(cid: int, u: dict = Depends(customer)):
 
 @router.post("/conversations/{cid}/messages")
 async def send(cid: int, text: str = Form(""), image: UploadFile | None = File(default=None),
-               request_id: str = Form(""), u: dict = Depends(customer)):
+               request_id: str = Form(""), stream: bool = Query(False, description="1 이면 답변을 NDJSON 줄로 흘려 보냄 (services/streaming)"),
+               u: dict = Depends(customer)):
     v = _my_conv(cid, u)
     company = db.one("SELECT * FROM companies WHERE id = ?", (v["company_id"],))
     if company["status"] != "active":
@@ -132,9 +133,19 @@ async def send(cid: int, text: str = Form(""), image: UploadFile | None = File(d
                                       "created_at": now})
     if v["title"] == "새 상담" and text:
         db.update("conversations", cid, {"title": text[:30]})
+    args = (v, company, u, cid, user_mid, text, img_path, request_id)
+    if stream:
+        return streaming.response(f"chat {cid}", lambda emit: _answer(*args, on_event=emit))
+    return await run_in_threadpool(_answer, *args)  # 다른 요청(준비 단계 조회 등)이 막히지 않게 스레드에서 실행
+
+
+def _answer(v: dict, company: dict, u: dict, cid: int, user_mid: int, text: str, img_path: Path | None,
+            request_id: str, on_event=None) -> dict:
+    """상담 AI 답변을 만들어 저장하고 메시지를 돌려준다 (JSON 응답·스트리밍 공통).
+    스트리밍이면 화면이 연결을 끊어도 끝까지 만들어 저장한다."""
     t0 = time.perf_counter()
     try:
-        r = await run_in_threadpool(agent.respond, company, u, cid, text, img_path, progress_id=request_id)  # 다른 요청(준비 단계 조회 등)이 막히지 않게 스레드에서 실행
+        r = agent.respond(company, u, cid, text, img_path, progress_id=request_id, on_event=on_event)
     except ai.AIError as e:
         # 답변 없이 질문만 남으면 다음 질문의 문맥에 섞이므로, 보내기 전 상태로 되돌린다 (화면은 입력창에 다시 채움)
         db.run("DELETE FROM messages WHERE id = ?", (user_mid,))

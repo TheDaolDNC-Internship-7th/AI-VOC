@@ -535,3 +535,8 @@ table.tbl { width: 100%; border-collapse: separate; border-spacing: 0; backgroun
 }
 @keyframes drawer-in { from { transform: translateX(-100%); } to { transform: none; } }
 @keyframes sheet-in { from { transform: translateY(100%); } to { transform: none; } }
+
+/* 답변 스트리밍: 받는 중인 답변 말풍선 끝에 깜박이는 커서 (components/AnswerProgress) */
+.bubble.streaming .md > :last-child::after { content: "▍"; margin-left: 1px; color: var(--primary); animation: blink 1s steps(2, start) infinite; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+@media (prefers-reduced-motion: reduce) { .bubble.streaming .md > :last-child::after { animation: none; } }

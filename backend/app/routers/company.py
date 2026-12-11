@@ -6,13 +6,13 @@ import unicodedata
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from .. import config, db
 from ..deps import role
-from ..services import agent, ai, audit, rag
+from ..services import agent, ai, audit, rag, streaming
 
 router = APIRouter(prefix="/api/company", tags=["company"])
 manager = role("company")
@@ -272,7 +272,9 @@ def conversation_messages(cid: int, u: dict = Depends(manager)):
 
 @router.post("/test-chat")
 async def test_chat(text: str = Form(""), history: str = Form("[]"), image: UploadFile | None = File(default=None),
-                    request_id: str = Form(""), u: dict = Depends(manager)):
+                    request_id: str = Form(""),
+                    stream: bool = Query(False, description="1 이면 답변을 NDJSON 줄로 흘려 보냄 (services/streaming)"),
+                    u: dict = Depends(manager)):
     """현재 저장된 업체 설정으로 실제 상담 에이전트를 돌려 본다. 대화·메시지는 DB에 저장하지 않는다.
     history: 이번 메시지 이전 대화 JSON [{role, content, trace}] (화면이 들고 있다가 매번 보낸다).
     업체 상태(승인 대기 등)와 상관없이 테스트할 수 있다."""
@@ -293,10 +295,18 @@ async def test_chat(text: str = Form(""), history: str = Form("[]"), image: Uplo
         img_path.write_bytes(await image.read())
     if not text and not img_path:
         raise HTTPException(400, "메시지를 입력하세요.")
+    args = (company, u, text, img_path, past, request_id)
+    if stream:
+        return streaming.response(f"test {company['id']}", lambda emit: _test_answer(*args, on_event=emit))
+    return await run_in_threadpool(_test_answer, *args)  # 다른 요청(준비 단계 조회 등)이 막히지 않게 스레드에서 실행
+
+
+def _test_answer(company: dict, u: dict, text: str, img_path: Path | None, past: list[dict], request_id: str,
+                 on_event=None) -> dict:
+    """종합 테스트 답변 (JSON 응답·스트리밍 공통). 저장하지 않고, 테스트 이미지는 남기지 않는다."""
     t0 = time.perf_counter()
     try:
-        r = await run_in_threadpool(agent.respond, company, u, 0, text, img_path, history=past,
-                                    progress_id=request_id)  # 다른 요청(준비 단계 조회 등)이 막히지 않게 스레드에서 실행
+        r = agent.respond(company, u, 0, text, img_path, history=past, progress_id=request_id, on_event=on_event)
     except ai.AIError as e:
         raise HTTPException(503, "상담 모델 호출에 실패했습니다. 모델 서버와 설정을 확인해 주세요.") from e
     except Exception as e:  # noqa: BLE001

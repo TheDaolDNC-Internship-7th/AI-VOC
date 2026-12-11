@@ -62,6 +62,8 @@ class Ctx:
         self.company, self.customer, self.conv_id = company, customer, conv_id  # conv_id None = 비회원(저장 안 함)
         self.pending_question: str | None = None  # 직전 답변에서 추가 정보를 물었다면 그 원 질문
         self.progress_id: str | None = None        # 화면에 보여 줄 준비 단계 id (services/progress)
+        self.on_event: Callable[[dict], None] | None = None   # 스트리밍 응답: {"stage"} {"delta"} {"reset"} 을 받는다
+        self.streamed = False                      # 답변 글자를 이미 화면에 보냈는지
         self.text, self.image = text, image
         self.trace: list[dict] = []
         self.sources: list[dict] = []
@@ -79,14 +81,50 @@ def _source_view(hit: dict) -> dict:
             "image_url": f"/api/files/{meta['image']}" if meta.get("image") else None}
 
 
+def _emit(ctx: Ctx, event: dict) -> None:
+    if ctx.on_event is None:
+        return
+    try:
+        ctx.on_event(event)
+    except Exception:  # noqa: BLE001 — 화면 전달이 실패해도 답변 생성은 계속한다
+        pass
+
+
+def _stage(ctx: Ctx, stage: str) -> None:
+    """준비 단계 기록: 1초 조회용(progress)과 스트리밍 화면 둘 다에."""
+    progress.set(ctx.progress_id, stage)
+    _emit(ctx, {"stage": stage})
+
+
+def _delta(ctx: Ctx, piece: str) -> None:
+    ctx.streamed = True
+    _emit(ctx, {"delta": piece})
+
+
+def _reset(ctx: Ctx) -> None:
+    """이미 보낸 글자를 화면에서 지우게 한다 (그 답을 쓰지 않게 된 경우)."""
+    if ctx.streamed:
+        ctx.streamed = False
+        _emit(ctx, {"reset": True})
+
+
+def _stream_whole(ctx: Ctx, text: str, *, size: int = 16, delay_s: float = 0.02) -> None:
+    """모델 없이 만든 답변(가짜 AI)을 실제 모델처럼 조각으로 흘려 보낸다 (화면 개발·시연용)."""
+    if ctx.on_event is None:
+        return
+    for k in range(0, len(text), size):
+        _delta(ctx, text[k:k + size])
+        time.sleep(delay_s)
+
+
 def execute(ctx: Ctx, name: str, args: dict) -> Any:
     """도구 실행 + trace 기록. 결과는 LLM 에게 줄 수 있는 JSON 직렬화 가능 값."""
     t0 = time.perf_counter()
     ok, result = True, None
     if name == "search_manual":
-        progress.set(ctx.progress_id, progress.SEARCH)
+        _stage(ctx, progress.SEARCH)
     elif name == "analyze_image" and ctx.image:
-        progress.set(ctx.progress_id, progress.IMAGE)
+        _stage(ctx, progress.IMAGE)
     try:
         if name not in enabled_tools(ctx.company):
             result = {"error": f"이 업체는 '{TOOL_LABELS.get(name, name)}' 도구를 사용하지 않습니다."}
@@ -338,11 +376,16 @@ def _llm_run(ctx: Ctx, history: list[dict]) -> str:
                             {"role": "user", "content": user_text}]
     for i in range(config.get()["ai"]["max_tool_rounds"]):
         # 첫 호출은 질문 판단(도구 선택), 도구 결과를 받은 뒤의 호출은 사실상 답변 작성
-        progress.set(ctx.progress_id, progress.UNDERSTAND if i == 0 and not ctx.trace else progress.WRITE)
-        msg = ai.chat(messages, tools=tools or None, company_id=ctx.company["id"], tool_tag="agent")
+        _stage(ctx, progress.UNDERSTAND if i == 0 and not ctx.trace else progress.WRITE)
+        # 도구 없이 답하면 서버가 대신 검색하고 그 답은 버릴 질문이면, 이 호출의 글자는 보내지 않는다
+        auto_search = (not any(t["tool"] == "search_manual" for t in ctx.trace)
+                       and "search_manual" in enabled and _needs_manual_search(ctx.text, history))
+        msg = ai.chat(messages, tools=tools or None, company_id=ctx.company["id"], tool_tag="agent",
+                      on_text=None if ctx.on_event is None or auto_search else (lambda p: _delta(ctx, p)))
         calls = msg.get("tool_calls") or []
-        if (not calls and not any(t["tool"] == "search_manual" for t in ctx.trace)
-                and "search_manual" in enabled and _needs_manual_search(ctx.text, history)):
+        if calls:
+            _reset(ctx)     # 글을 쓰다가 도구를 고른 경우: 쓰던 글은 답이 아니다
+        if not calls and auto_search:
             # 업체 지식이 필요한 질문인데 모델이 검색을 생략하면 한 번 검색해 답변 근거로 제공한다.
             result = execute(ctx, "search_manual", {"query": ctx.text})
             if _weak_or_ambiguous_search(ctx, ctx.text):
@@ -369,35 +412,42 @@ def _llm_run(ctx: Ctx, history: list[dict]) -> str:
                 return _clarification_reply(ctx, args.get("query") or ctx.text)
             messages.append({"role": "tool", "tool_call_id": call.get("id", fn["name"]),
                              "content": json.dumps(result, ensure_ascii=False)[:4000]})
-    progress.set(ctx.progress_id, progress.WRITE)
-    msg = ai.chat(messages, company_id=ctx.company["id"], tool_tag="agent-final")
+    _stage(ctx, progress.WRITE)
+    msg = ai.chat(messages, company_id=ctx.company["id"], tool_tag="agent-final",
+                  on_text=None if ctx.on_event is None else (lambda p: _delta(ctx, p)))
     return msg.get("content") or ""
 
 
 # ============================================================ 진입점
 
 def respond(company: dict, customer: dict, conv_id: int | None, text: str, image: Path | None,
-            history: list[dict] | None = None, progress_id: str | None = None) -> dict:
+            history: list[dict] | None = None, progress_id: str | None = None,
+            on_event: Callable[[dict], None] | None = None) -> dict:
     """이전 대화를 어디서 읽을지:
     - history 없음: 저장된 대화(conv_id)에서 읽는다 (고객·업체 사용자 상담).
     - history 있음: 화면이 보낸 이전 대화를 쓴다, 오래된 순 [{role, content, trace?}], 이번 메시지 제외.
       비회원 상담(conv_id=None)과 업체 '종합 테스트'(conv_id=0)가 쓰며 DB에 저장하지 않는다.
-    progress_id: 화면이 답을 기다리며 준비 단계를 읽을 id (없으면 기록 안 함)."""
+    progress_id: 화면이 답을 기다리며 준비 단계를 읽을 id (없으면 기록 안 함).
+    on_event: 스트리밍 응답용. 준비 단계 {"stage"}, 답변 글자 조각 {"delta"}, 보낸 글자 지우기 {"reset"} 를 받는다.
+      모델이 쓰지 않는 답(되묻기·안내 문구·규칙 기반 대체)은 조각 없이 반환 값으로만 나온다."""
     try:
-        return _respond(company, customer, conv_id, text, image, history, progress_id)
+        return _respond(company, customer, conv_id, text, image, history, progress_id, on_event)
     finally:
         progress.done(progress_id)
 
 
 def _respond(company: dict, customer: dict, conv_id: int | None, text: str, image: Path | None,
-             history: list[dict] | None, progress_id: str | None) -> dict:
+             history: list[dict] | None, progress_id: str | None,
+             on_event: Callable[[dict], None] | None = None) -> dict:
     ctx = Ctx(company, customer, conv_id, text, image)
-    ctx.progress_id = progress_id
-    progress.set(progress_id, progress.UNDERSTAND)
+    ctx.progress_id, ctx.on_event = progress_id, on_event
+    _stage(ctx, progress.UNDERSTAND)
     t0 = time.perf_counter()
     if ai.mode() == "fake":
         _fake_plan(ctx)
         content = _fake_answer(ctx)
+        _stage(ctx, progress.WRITE)
+        _stream_whole(ctx, content)
         audit.usage("fake-rule-planner", "chat", company_id=company["id"], tool="agent",
                     tokens_in=audit.approx_tokens(text) + 300, tokens_out=audit.approx_tokens(content),
                     latency_ms=int((time.perf_counter() - t0) * 1000) + 3)
@@ -420,6 +470,7 @@ def _respond(company: dict, customer: dict, conv_id: int | None, text: str, imag
             audit.log("agent.llm", user=customer, target=f"company:{company['id']}", result="fail", detail=str(e))
             if config.get()["model_profile"] == "runpod":
                 raise
+            _reset(ctx)     # 쓰다 만 답은 지우고 규칙 기반 답변으로 대신한다
             ctx.trace.append({"tool": "fallback", "label": "LLM 오류 → 규칙 기반 대체", "args": {}, "ok": False,
                               "ms": 0, "summary": str(e)[:200]})
             _fake_plan(ctx)
