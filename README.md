@@ -197,3 +197,15 @@ uv run python -m evals.run_rag       # 매뉴얼 검색 평가 (DB·Ollama 필�
 ### 의존성 추가
 - 백엔드 `cd backend && uv add <패키지>`, 프론트 `cd frontend && npm install <패키지>` — lock 파일까지 함께 커밋합니다.
 - 다른 사람이 의존성을 바꾼 브랜치를 받으면 `uv sync` / `npm ci`를 다시 실행합니다.
+
+### 산출물 PDF 일괄 변환 (Windows)
+`deliverables` 폴더(하위 폴더 포함)의 오피스 문서(docx·doc·pptx·ppt·xlsx·xls)를 원본 옆에 PDF로 만듭니다. LibreOffice가 필요합니다(`winget install --id TheDocumentFoundation.LibreOffice -e`).
+```powershell
+powershell -ExecutionPolicy Bypass -File .\deliverables\doc2pdf.ps1                            # deliverables 전체
+powershell -ExecutionPolicy Bypass -File .\deliverables\doc2pdf.ps1 -Root .\deliverables\400_테스트  # 특정 폴더만
+powershell -ExecutionPolicy Bypass -File .\deliverables\doc2pdf.ps1 -Force                     # 최신 PDF도 다시 변환
+powershell -ExecutionPolicy Bypass -File .\deliverables\doc2pdf.ps1 -NoExcelFit                # 엑셀 페이지 맞춤 끄기
+```
+- PDF가 원본보다 새것이면 건너뜁니다. 잠금 파일(`~$*`)과 손상된 파일은 변환하지 않고, 손상된 파일은 실패 목록에 사유와 함께 나옵니다.
+- 엑셀은 내용 폭이 세로 A4를 넘는 시트만 가로 방향 + 너비 1페이지 맞춤으로 변환합니다(`deliverables/office2pdf_calc.py`). 원본 엑셀은 바꾸지 않습니다.
+- 결과 PDF가 PDF 뷰어에서 열려 있으면 덮어쓰지 못해 실패로 나옵니다. 닫고 다시 실행하세요.
