@@ -191,11 +191,13 @@ function ChunksModal({ doc, onClose }: { doc: Doc; onClose: () => void }) {
   }
   return (
     <Modal title={`청크 보기 — ${doc.title}`} onClose={onClose}>
-      <p className="small muted" style={{ marginTop: 0 }}>각 청크 앞에 '문서 제목 › 소제목'을 붙여 맥락을 보존한 채 임베딩합니다.</p>
+      <p className="small muted" style={{ marginTop: 0 }}>각 청크 앞에 '문서 제목 › 소제목'을 붙여 맥락을 보존한 채 임베딩합니다. 그림 설명이 든 청크에는 그 쪽 이미지가 붙어 상담 답변 근거에 함께 보입니다.</p>
       {rows.map((c) => (
         <div className="chunk" key={c.id}>
           <div className="ch"><Badge tone="blue">#{c.seq + 1}</Badge><Badge tone={c.chunk_type === 'image' ? 'warn' : c.chunk_type === 'table' ? 'ok' : 'blue'}>{c.chunk_type === 'image' ? '이미지' : c.chunk_type === 'table' ? '표' : '텍스트'}</Badge>{c.meta.page && <Badge>p.{c.meta.page}</Badge>}{c.meta.section && <Badge tone="outline">{c.meta.section}</Badge>}<span className="spacer" /><span className="small muted">{c.text.length}자</span></div>
           {c.chunk_type === 'image' && c.meta.image && <img src={`/api/files/${c.meta.image}`} alt="문서 이미지" style={{ display: 'block', maxWidth: '100%', maxHeight: 300, objectFit: 'contain', margin: '10px 0' }} />}
+          {c.chunk_type !== 'image' && c.meta.image && <a href={`/api/files/${c.meta.image}`} target="_blank" rel="noreferrer" title="그림이 있는 쪽 이미지 (상담 답변 근거에 함께 보임)">
+            <img src={`/api/files/${c.meta.image}`} alt="그림이 있는 쪽" style={{ display: 'block', height: 120, objectFit: 'contain', margin: '6px 0', border: '1px solid var(--border)', borderRadius: 4 }} /></a>}
           {c.chunk_type === 'image' && <div className="stack" style={{ margin: '10px 0' }}>
             <textarea className="textarea" placeholder="이미지 메모: 이 그림에서 찾아야 할 내용이나 업체별 의미" value={notes[c.id] ?? c.meta.note ?? ''} onChange={(e) => setNotes((current) => ({ ...current, [c.id]: e.target.value }))} />
             <input className="input" placeholder="태그 (쉼표 구분)" value={tags[c.id] ?? c.meta.tags ?? ''} onChange={(e) => setTags((current) => ({ ...current, [c.id]: e.target.value }))} />

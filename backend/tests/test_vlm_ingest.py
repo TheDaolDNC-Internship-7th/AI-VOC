@@ -61,3 +61,14 @@ def test_apply_review_fixes_and_keeps(tmp_path, monkeypatch):
     assert left == 0
     assert result["pages"][0]["md"] == "해제 버튼, 해제"
     assert [s["status"] for s in result["pages"][0]["suspects"]] == ["fixed", "kept"]
+
+
+def test_figure_blocks_get_page_image(monkeypatch):
+    monkeypatch.setattr(vlm.config, "get", lambda: {"rag": {"chunk_chars": 1400}})
+    pages = [{"page": 1, "md": "# 각부 명칭\n설명만 있는 줄", "image": "kb/1/extracted/9_page1.png"},
+             {"page": 2, "md": "[그림: 모니터 뒷면 버튼]\n버튼을 누른다.", "image": "kb/1/extracted/9_page2.png"}]
+    items = vlm.build_items(pages, {"title": "설명서"})
+    assert len(items) == 1                          # 쪽을 넘어도 같은 절이면 한 블록
+    assert items[0].meta["image"] == "kb/1/extracted/9_page2.png"   # 그림이 있는 쪽의 이미지
+    no_fig = vlm.build_items([{"page": 1, "md": "# 안전\n본문", "image": "x.png"}], {"title": "설명서"})
+    assert "image" not in no_fig[0].meta

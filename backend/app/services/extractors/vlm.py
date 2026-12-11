@@ -8,6 +8,9 @@
 - 문서 구조   : 쪽마다 따로 옮겨 어긋난 제목 단계를 앞부분(목차) 기준으로 한 번에 맞춘다
 - 청킹        : 제목 경로(장 > 절 > 항)를 청크 머리에 붙이고, 긴 표는 머리글 행을 반복하며 자른다
 
+- 그림        : 쪽 이미지를 저장해 [그림: …] 이 든 청크에 연결한다 (상담 답변 근거에 그림으로 보임).
+                벡터로 그린 그림·스캔본도 똑같이 보이도록, 그림을 하나씩 잘라 내지 않고 쪽 단위로 쓴다
+
 옮긴 결과(쪽별 마크다운·검토 단어)는 kb/{업체}/extracted/{문서}_vlm.json 에 저장한다.
 다시 색인하거나 검토 수정을 반영할 때는 이 파일을 읽어 청크만 다시 만든다 (비전 모델을 다시 부르지 않음).
 """
@@ -30,7 +33,7 @@ from ... import config, db
 from .. import ai
 from .base import ExtractedItem
 from .ocr import extract_image_text
-from .pdf import PageTimings, _has_full_page_image, _image_items, _looks_broken, extract_pdf
+from .pdf import _has_full_page_image, _looks_broken, extract_pdf
 
 log = logging.getLogger(__name__)
 
@@ -289,10 +292,10 @@ def table_pieces(lines: list[str], size: int) -> list[str]:
 
 
 def sections(pages: list[dict]) -> list[dict]:
-    """제목으로 문서를 나눈다. {path: [장, 절, …], page: 시작 쪽, lines: [...]}"""
+    """제목으로 문서를 나눈다. {path: [장, 절, …], page: 시작 쪽, lines: [...], line_pages: 줄마다 쪽}"""
     path: list[str] = []
     out: list[dict] = []
-    cur: dict = {"path": [], "page": pages[0]["page"] if pages else 1, "lines": []}
+    cur: dict = {"path": [], "page": pages[0]["page"] if pages else 1, "lines": [], "line_pages": []}
     for p in pages:
         for line in p["md"].splitlines():
             m = _HEADING.match(line)
@@ -300,39 +303,48 @@ def sections(pages: list[dict]) -> list[dict]:
                 out.append(cur)
                 level = len(m.group(1))
                 path = path[:level - 1] + [""] * max(0, level - 1 - len(path)) + [m.group(2).strip()]
-                cur = {"path": [x for x in path if x], "page": p["page"], "lines": []}
+                cur = {"path": [x for x in path if x], "page": p["page"], "lines": [], "line_pages": []}
             else:
                 if not cur["lines"] and not line.strip():
                     continue
                 cur["lines"].append(line)
+                cur["line_pages"].append(p["page"])
     out.append(cur)
     return [s for s in out if "".join(s["lines"]).strip()]
 
 
 def build_items(pages: list[dict], doc: dict) -> list[ExtractedItem]:
-    """글 블록은 운영 청킹(rag.chunk_text)에 맡기고, 표 블록은 머리글을 반복하며 직접 자른다."""
+    """글 블록은 운영 청킹(rag.chunk_text)에 맡기고, 표 블록은 머리글을 반복하며 직접 자른다.
+    [그림: …] 이 든 블록에는 그 그림이 있는 쪽 이미지를 meta.image 로 붙인다
+    (rag._pieces 가 잘린 조각 중 그림 설명이 든 조각에만 남긴다)."""
     size = config.get()["rag"]["chunk_chars"]
+    page_images = {p["page"]: p.get("image") for p in pages}
     items: list[ExtractedItem] = []
     for s in sections(pages):
         section = " > ".join(s["path"])
         meta = {"page": s["page"], "source": "vlm", **({"section": section} if section else {})}
-        blocks: list[tuple[bool, list[str]]] = []
-        for line in _clean("\n".join(s["lines"])).splitlines():
+        blocks: list[tuple[bool, list[str], list[int]]] = []
+        for line, page in zip(s["lines"], s["line_pages"], strict=True):
+            line = _clean(line)
             is_table = line.lstrip().startswith("|")
             if blocks and blocks[-1][0] == is_table:
                 blocks[-1][1].append(line)
+                blocks[-1][2].append(page)
             else:
-                blocks.append((is_table, [line]))
-        for is_table, lines in blocks:
+                blocks.append((is_table, [line], [page]))
+        for is_table, lines, line_pages in blocks:
             text = "\n".join(lines).strip()
             if not text:
                 continue
+            figure_page = next((pg for ln, pg in zip(lines, line_pages, strict=True) if "[그림:" in ln), None)
+            image = page_images.get(figure_page) if figure_page else None
+            block_meta = {**meta, **({"image": image} if image else {})}
             if not is_table:
-                items.append(ExtractedItem(text, {**meta, "type": "text"}))
+                items.append(ExtractedItem(text, {**block_meta, "type": "text"}))
                 continue
             prefix = f"{doc['title']} (p.{s['page']})" + (f" > {section}" if section else "")
             for piece in table_pieces([ln.strip() for ln in lines if ln.strip()], size):
-                items.append(ExtractedItem(f"{prefix}\n{piece}", {**meta, "type": "table"},
+                items.append(ExtractedItem(f"{prefix}\n{piece}", {**block_meta, "type": "table"},
                                            chunk_type="table", chunkable=False))
     return items
 
@@ -369,31 +381,31 @@ def transcribe(path: Path, doc: dict) -> dict:
     return {"version": 1, "pages": pages}
 
 
-def _review_images(path: Path, doc: dict, result: dict) -> None:
-    """검토할 단어가 있는 쪽은 화면에서 원본과 비교할 수 있게 쪽 이미지를 남긴다."""
+def _page_images(path: Path, doc: dict, result: dict) -> bool:
+    """쪽 이미지를 저장한다 (110dpi). 그림이 든 청크의 근거 그림, 검토 창의 원본 비교에 쓴다.
+    이미 있으면 건너뛴다 — 예전 결과 파일로 재색인할 때 빠진 쪽만 채운다. 바뀐 게 있으면 True."""
+    changed = False
     for p in result["pages"]:
-        if p.get("suspects") and not p.get("image"):
-            relative = Path("kb") / str(doc["company_id"]) / "extracted" / f"{doc['id']}_page{p['page']}.png"
-            target = config.upload_dir() / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
-            _render(path, p["page"], 110, target)
-            p["image"] = relative.as_posix()
+        if p.get("image") and (config.upload_dir() / p["image"]).is_file():
+            continue
+        relative = Path("kb") / str(doc["company_id"]) / "extracted" / f"{doc['id']}_page{p['page']}.png"
+        target = config.upload_dir() / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        _render(path, p["page"], 110, target)
+        p["image"] = relative.as_posix()
+        changed = True
+    return changed
 
 
 def extract_pdf_vlm(path: Path, doc: dict) -> list[ExtractedItem]:
     result = load_result(doc)
-    if result is None:
+    fresh = result is None
+    if fresh:
         result = transcribe(path, doc)
-        _review_images(path, doc, result)
+    if _page_images(path, doc, result) or fresh:
         save_result(doc, result)
     _progress(doc, "청크·임베딩 중")
     items = build_items(result["pages"], doc)
-    # 글자 PDF에 박힌 그림은 지금처럼 그림 청크로 남긴다 (상담 답변에 그림을 보여 주는 데 쓴다)
-    import pymupdf
-    seen: set[str] = set()
-    with pymupdf.open(path) as pdf:
-        for page_no, page in enumerate(pdf, start=1):
-            items.extend(_image_items(pdf, page, page_no, doc, seen, PageTimings()))
     db.update("knowledge_docs", doc["id"], {"review_count": pending_reviews(result)})
     return items
 

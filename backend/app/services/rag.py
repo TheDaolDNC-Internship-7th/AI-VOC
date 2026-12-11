@@ -102,6 +102,8 @@ def _pieces(doc: dict) -> list[tuple[str, dict, str]]:
             if not content.strip():
                 continue
             meta = {**item.meta, "section": section} if section else dict(item.meta)
+            if meta.get("source") == "vlm" and "[그림:" not in content:
+                meta.pop("image", None)            # 쪽 이미지는 그림 설명이 든 조각에만
             prefix = doc["title"]
             if item.meta.get("page"):
                 prefix += f" (p.{item.meta['page']})"
@@ -141,7 +143,13 @@ def ingest(doc_id: int) -> int:
     rows = []
     for seq, ((text, meta, chunk_type), vector) in enumerate(zip(pieces, vectors)):
         rows.append((doc["company_id"], seq, text, db.jdump(meta), chunk_type, _vector_literal(vector)))
+    old_images = {db.jload(r["meta"], {}).get("image") for r in
+                  db.all("SELECT meta FROM knowledge_chunks WHERE doc_id = ?", (doc_id,))}
     db.replace_chunks(doc_id, rows)
+    # 새 청크가 더 쓰지 않는 그림 파일(예: 방식이 바뀌어 빠진 잘라 낸 그림)은 지운다
+    keep = {meta.get("image") for _, meta, _ in pieces} | set(vlm.stored_files(doc))
+    for rel in old_images - keep - {None, doc.get("stored_path")}:
+        (config.upload_dir() / rel).unlink(missing_ok=True)
     db.update("knowledge_docs", doc_id, {"chunk_count": len(pieces), "status": "ready", "error": None, "progress": None})
     return len(pieces)
 
